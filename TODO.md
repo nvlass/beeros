@@ -49,6 +49,17 @@ with keys up/down, buttons, pointer, wheel, close; `:fullscreen`),
 - Speed: `show!` copies the whole canvas each frame (fine at 320x200);
   dirty rectangles if needed.
 
+### WM and widgets
+
+The contract a WM keeps is in docs/console.md "Writing another WM".
+
+- Maybe: `:console {:wm {:ns my.wm ...}}` in `/etc/beeros.edn` to pick
+  the WM namespace (its `start!`), so switching is a config edit.
+- A widget library as a package (`beer.ui`?): buttons, lists, text
+  fields, layout, drawing on a canvas surface and turning its `:events`
+  into widget events. Not part of the WM, so it works under any WM and
+  full screen. The graphics editor would be its first user.
+
 ### A graphics editor for serious work
 
 Next to beermacs (which stays the small, hackable one): draws straight

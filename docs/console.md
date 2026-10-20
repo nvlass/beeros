@@ -207,6 +207,48 @@ window (`beer.term/interrupt-key!`).
 Not yet: resizing, a root menu (wm2's hidden-window list), a title from
 the window's namespace, moving windows partly off screen.
 
+### Writing another WM
+
+`beer.wm` is policy only; the mechanism is underneath it and any WM can
+use it:
+
+| layer | gives | where |
+|---|---|---|
+| `beer.gfx` (C) | surfaces, scaled copies, the owner map (`own!`, `owner-at`), `present!`, `fill-owned!`, the software cursor | `kernel/gfx.c`, `kernel/gfx_natives.c` |
+| `beer.input` | one queue of key, button, pointer and wheel events | `lib/input.beer` |
+| `beer.tty`, `beer.term` | a REPL that draws on any surface (`:surface :present`) and reads keys from a channel (`:keys`) | `lib/tty.beer`, `/lib/beer/term.beer` |
+| `beer.wm` | layout, stacking, focus, frames, routing input | `/lib/beer/wm.beer` |
+
+To try changes, edit `/lib/beer/wm.beer` and `(beer.reload/ns! 'beer.wm)`
+(`state` survives); list `beer.wm` under `:reload` in `/etc/beeros.edn`
+to keep them. A different WM is a package (or a file in `/lib/beer`)
+started from `/etc/init.beer` instead of `beer.wm/start!`. Either way it
+must keep this contract:
+
+- **It is the only reader of `beer.input/queue`.** Run one WM at a time;
+  two would steal each other's events. It also routes
+  `beer.tty/keyboard-interrupt` (the interrupt keys) to the focused
+  window.
+- **It owns the screen.** Every window is a surface; the WM sets the
+  owner map whenever the stacking changes, and windows only `present!`
+  their own surface, so they can draw whenever they like.
+- **It provides the calls programs use by name**, as `beer.wm` (programs
+  `require` it), with the same options and results:
+  - `(open! opts)` — a window with a terminal: a REPL, or `(:run opts)`
+    run with the window's terminal as its console (`*out*`, `*tty*`);
+    closes when that returns. `beer.pkg/start` and F1 help use it.
+  - `(canvas! opts)` → `{:id :surface :w :h :scale :events}`, `(show! c)`,
+    `(close-canvas! c)` — as described above; `:events` gets the window's
+    input in canvas coordinates and `{:type :close}`.
+  - `(close! id)`, `(focus! id)`.
+
+  Everything else (`state`, frames, key bindings) is the WM's own.
+
+**Widgets** (buttons, lists, text fields) belong above this, not in the
+WM: a library that draws on a canvas's `:surface` and turns its
+`:events` into higher-level ones. Then it works under any WM, and a
+full-screen canvas gives a program its own look with no WM frame.
+
 ## Fonts and config on disk (planned)
 
 - **Fonts** (`/lib/beer/font.beer`, done): a font is a map `{:width

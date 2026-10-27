@@ -20,8 +20,9 @@ the end).
    ordered and unaligned accesses fault.
    Step 1 done (2026-10-27): `platform/virt-armv7` boots to the serial
    REPL, mounts the disk, runs tasks, bigints, sha256; fatal exceptions
-   are reported. Next: GIC + UART receive interrupt (step 2), virtio
-   input and ramfb (step 3).
+   are reported. Step 2 done (2026-10-27): GICv2, PL011 receive by
+   interrupt; Ctrl-C, Ctrl-\ and BREAK interrupt a form; VFP state
+   survives interrupts. Next: ramfb and virtio input (step 3).
 2. Boot on the phone: UART, timer, GIC, framebuffer, watchdog. A REPL on
    serial, drawing on the screen.
 3. A handheld: touch, keys, eMMC, backlight, charging.

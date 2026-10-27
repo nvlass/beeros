@@ -101,9 +101,10 @@ Optional for graphics:
 void gfx_init_ramfb(void);   // configure hardware framebuffer; calls gfx_init()
 ```
 
-Interrupts: `hal/irq.h` gives `irq_enable(irq, prio)` (PLIC on virt-riscv, a
-no-op stub on the ARM boards until the GIC lands); the board's trap handler
-calls `mem_irq_raise(irq)` (kernel/mem_natives.c) for beer.mem/irq-wait!.
+Interrupts: `hal/irq.h` gives `irq_enable(irq, prio)` (PLIC on virt-riscv,
+GICv2 on virt-armv7, a no-op stub on virt-aarch64); the board's trap handler
+calls `mem_irq_raise(irq)` (kernel/mem_natives.c, IDs below 128) for
+beer.mem/irq-wait!.
 Board constants reach the beerlang libs through `beer.mem/board` and
 `beer.mem/virtio-mmio-base`/`-stride`/`-slots` (from `hal/virtio_mmio.h`).
 
@@ -275,7 +276,7 @@ char literals, the C check doesn't). The serial tty decodes VT100/xterm
 input and also accepts `beer.input` keyboards.
 
 **Interrupts.** UART receive is interrupt-driven (`kernel/console.c`: ring
-buffer, `uart_rx_isr` in the board HAL, PLIC IRQ 10). `Ctrl-\`, a serial
+buffer, `uart_rx_isr` in the board HAL; PLIC IRQ 10, GIC ID 33 on virt-armv7). `Ctrl-\`, a serial
 BREAK and Ctrl-Alt-Esc always call `vm_request_interrupt()`; `Ctrl-C` does
 while a form runs (`beer.tty/ctrl-c-interrupts!` turns that off). beerlang
 unwinds the REPL's form (finally yes, catch no); the REPL then calls
@@ -348,9 +349,10 @@ The blob generation rule: `make kernel/gfx_beer_blob.h` (runs automatically as p
 | `virt-aarch64` | `qemu-system-aarch64 -M virt -cpu cortex-a53` | PL011 @ `0x09000000` | `CNTPCT_EL0` (62.5 MHz) |
 
 virt-armv7 (32-bit, the phone path: `docs/phone.md`) boots to the serial
-REPL with the disk; no interrupts yet (polled UART, no GIC), no graphics.
-Its `start.S` turns the MMU on (identity map, RAM cacheable) because
-unaligned accesses fault with it off. Toolchain: `scripts/setup-toolchain.sh armv7`.
+REPL with the disk; UART receive by interrupt (GICv2, `hal/gic.c`; the
+interrupt keys work), no graphics yet. Its `start.S` turns the MMU on
+(identity map, RAM cacheable) because unaligned accesses fault with it off;
+its IRQ entry saves the caller-saved integer and VFP registers. Toolchain: `scripts/setup-toolchain.sh armv7`.
 
 All load the ELF via `-kernel beeros.elf` and map UART0 to stdio (`-serial mon:stdio -nographic`).
 

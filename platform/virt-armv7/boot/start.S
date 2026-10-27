@@ -117,6 +117,11 @@ _start:
         ldr     r0, =__tls_base
         bl      _set_tls
 
+        /* Interrupts: the GIC on, then IRQs unmasked (sources stay disabled
+         * until irq_enable) */
+        bl      gic_init
+        cpsie   i
+
         bl      beeros_main
 
         /* beeros_main should never return; halt if it does */
@@ -126,7 +131,7 @@ _start:
 .Lpark: wfe
         b       .Lpark
 
-/* ── exception vectors: report and halt (exceptions.c) ─────────────────── */
+/* ── exception vectors: IRQs go to the GIC, the rest report and halt ───── */
 
         .align  5
 vectors:
@@ -136,7 +141,7 @@ vectors:
         b       .Lpabt
         b       .Ldabt
         b       .Lhalt
-        b       .Lirq
+        b       irq_entry
         b       .Lfiq
 
 .Lundef: mov    r0, #1
@@ -147,11 +152,33 @@ vectors:
         b       .Lfatal
 .Ldabt: mov     r0, #4
         b       .Lfatal
-.Lirq:  mov     r0, #6
-        b       .Lfatal
 .Lfiq:  mov     r0, #7
 .Lfatal:
         mov     r1, lr
         mrs     r2, spsr
         bl      exception_fatal
         b       .Lhalt
+
+/* IRQ: taken from SVC (the kernel) with IRQs masked, so never nested.
+ * Saves the return state and the AAPCS caller-saved registers, integer and
+ * VFP (gcc uses d registers for copies), on the SVC stack, which it aligns
+ * to 8 for the C call; gic_irq_dispatch() runs with IRQs still masked. */
+irq_entry:
+        sub     lr, lr, #4
+        srsdb   sp!, #MODE_SVC              /* lr_irq, spsr_irq */
+        cps     #MODE_SVC
+        push    {r0-r3, r12, lr}
+        vmrs    r0, fpscr
+        vpush   {d0-d7}
+        vpush   {d16-d31}
+        and     r1, sp, #4
+        sub     sp, sp, r1
+        push    {r0, r1}                    /* fpscr, alignment pad */
+        bl      gic_irq_dispatch
+        pop     {r0, r1}
+        add     sp, sp, r1
+        vpop    {d16-d31}
+        vpop    {d0-d7}
+        vmsr    fpscr, r0
+        pop     {r0-r3, r12, lr}
+        rfeia   sp!

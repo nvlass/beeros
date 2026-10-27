@@ -11,7 +11,7 @@ void mem_register_natives(void);
 void mem_load_library(void);
 
 /* Called by the board's interrupt handler for a claimed IRQ: sets its
- * irq_pending bit, which irq-wait! / irq-pending? consume. */
+ * irq_pending flag, which irq-wait! / irq-pending? consume. */
 void mem_irq_raise(uint32_t irq);
 
 #endif /* MEM_NATIVES_H */

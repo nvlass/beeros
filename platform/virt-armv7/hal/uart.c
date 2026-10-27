@@ -1,10 +1,12 @@
-/* uart.c — ARM PL011 UART for qemu-system-arm -M virt
+/* uart.c — ARM PL011 UART for qemu-system-arm -M virt (GIC SPI 1 = ID 33)
  *
  * Base address: 0x09000000
  * Clock:        24,000,000 Hz (QEMU virt device tree)
  */
 
 #include "uart.h"
+#include "irq.h"
+#include "console.h"
 
 #define PL011_BASE  0x09000000UL
 #define PL011_CLOCK 24000000U
@@ -15,6 +17,13 @@
 #define FBRD  (*(volatile uint32_t *)(PL011_BASE + 0x028))  /* fractional baud */
 #define LCRH  (*(volatile uint32_t *)(PL011_BASE + 0x02C))  /* line control */
 #define CR    (*(volatile uint32_t *)(PL011_BASE + 0x030))  /* control */
+#define IMSC  (*(volatile uint32_t *)(PL011_BASE + 0x038))  /* interrupt mask set/clear */
+#define ICR   (*(volatile uint32_t *)(PL011_BASE + 0x044))  /* interrupt clear */
+
+#define DR_BE    0x400  /* break: the byte read with it is a 0 */
+#define IM_RX    0x010  /* receive (FIFO at its trigger level) */
+#define IM_RT    0x040  /* receive timeout (bytes waiting below the level) */
+#define IM_BE    0x200  /* break error */
 
 #define FR_RXFE  0x10   /* RX FIFO empty */
 #define FR_TXFF  0x20   /* TX FIFO full */
@@ -56,6 +65,18 @@ int uart_getc_nonblock(char *c) {
     return 0;
 }
 
-/* No receive interrupt yet: the console keeps polling */
-int uart_rx_irq_enable(void) { return 0; }
-void uart_rx_isr(void) {}
+int uart_rx_irq_enable(void) {
+    while (!(FR & FR_RXFE)) (void)DR;   /* drop anything left from polling */
+    ICR  = 0x7FF;
+    IMSC = IM_RX | IM_RT | IM_BE;
+    irq_enable(UART_IRQ, 1);
+    return 1;
+}
+
+void uart_rx_isr(void) {
+    while (!(FR & FR_RXFE)) {
+        uint32_t d = DR;
+        console_rx((uint8_t)d, (d & DR_BE) != 0);
+    }
+    ICR = IM_RX | IM_RT | IM_BE;
+}

@@ -8,7 +8,7 @@
  *
  * Interrupt model (cooperative):
  *   - the board's trap handler (e.g. virt-riscv hal/trap_handler.c) claims the IRQ and
- *     calls mem_irq_raise(), which sets its irq_pending bit
+ *     calls mem_irq_raise(), which sets its irq_pending flag
  *   - mem/irq-wait! spins (with memory barrier) until the bit appears, then
  *     clears it and returns; the beerlang caller dispatches the stored handler
  *   - mem/irq-listen! (in lib/mem.beer) wraps irq-wait! + irq-handler + call
@@ -46,13 +46,15 @@
 #include "mem_beer_blob.h"
 
 /* ── IRQ dispatch table ─────────────────────────────────────────────────── */
-#define MAX_IRQS 64
+#define MAX_IRQS 128                    /* GIC: virtio-mmio SPIs reach ID 79 */
 static Value          irq_handlers[MAX_IRQS];
-static volatile uint64_t irq_pending;   /* bit n set by trap handler */
+/* Set by the trap handler. A byte each, so clearing one is a plain store
+ * that can't lose another IRQ's bit set in between. */
+static volatile uint8_t irq_pending[MAX_IRQS];
 
 /* Called by the board's interrupt handler (interrupt context) */
 void mem_irq_raise(uint32_t irq) {
-    if (irq > 0 && irq < MAX_IRQS) irq_pending |= (1ULL << irq);
+    if (irq > 0 && irq < MAX_IRQS) irq_pending[irq] = 1;
 }
 
 /* ── reg() helper — replicated from core.c (static there) ──────────────── */
@@ -217,7 +219,7 @@ static Value native_mem_irq_pending(VM* vm, int argc, Value* argv) {
     if (argc < 1 || !is_fixnum(argv[0])) return VALUE_FALSE;
     int n = (int)untag_fixnum(argv[0]);
     if (n < 0 || n >= MAX_IRQS) return VALUE_FALSE;
-    return (irq_pending & (1ULL << n)) ? VALUE_TRUE : VALUE_FALSE;
+    return irq_pending[n] ? VALUE_TRUE : VALUE_FALSE;
 }
 
 /* (mem/irq-wait! n) — spin until IRQ n fires; clears the pending bit.
@@ -232,7 +234,7 @@ static Value native_mem_irq_wait(VM* vm, int argc, Value* argv) {
     if (argc < 1 || !is_fixnum(argv[0])) return VALUE_NIL;
     int n = (int)untag_fixnum(argv[0]);
     if (n < 0 || n >= MAX_IRQS) return VALUE_NIL;
-    while (!(irq_pending & (1ULL << n))) {
+    while (!irq_pending[n]) {
         /* Yield to the scheduler if we have one; otherwise spin.
          * The trap handler fires between scheduler ticks and sets irq_pending. */
         if (global_scheduler) {
@@ -241,7 +243,7 @@ static Value native_mem_irq_wait(VM* vm, int argc, Value* argv) {
             __asm__ volatile("wfi");  /* wait for interrupt — saves power */
         }
     }
-    irq_pending &= ~(1ULL << n);
+    irq_pending[n] = 0;
     return VALUE_NIL;
 }
 
@@ -272,7 +274,7 @@ void mem_register_natives(void) {
     docs_register("beer.mem", beer_mem_docs, sizeof beer_mem_docs / sizeof beer_mem_docs[0]);
     /* Initialise handler table to nil */
     for (int i = 0; i < MAX_IRQS; i++) irq_handlers[i] = VALUE_NIL;
-    irq_pending = 0;
+    for (int i = 0; i < MAX_IRQS; i++) irq_pending[i] = 0;
 
     Namespace* ns = namespace_registry_get_or_create(
         global_namespace_registry, "beer.mem");

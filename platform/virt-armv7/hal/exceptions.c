@@ -1,6 +1,5 @@
 /* exceptions.c — fatal exception report for ARMv7, called from start.S's
- * vectors. No interrupts are taken yet (CPSR.I stays set): an IRQ arriving
- * here is a bug too. */
+ * vectors (all but IRQ, which goes to gic_irq_dispatch). */
 
 #include <stdint.h>
 

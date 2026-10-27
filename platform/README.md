@@ -20,8 +20,8 @@ platform/
         └── virtio_mmio.h ← VIRTIO_MMIO_BASE / _STRIDE / _SLOTS
 ```
 
-Boards: `virt-riscv` (complete), `virt-armv7` (serial REPL + disk, no
-interrupts yet), `virt-aarch64` (never built).
+Boards: `virt-riscv` (complete), `virt-armv7` (serial REPL + disk, GIC,
+no graphics yet), `virt-aarch64` (never built).
 
 ## HAL contract
 

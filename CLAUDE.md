@@ -34,10 +34,11 @@ beeros/
 ├── platform/
 │   └── <board>/
 │       ├── boot/      ← start.S (+ mtvec/MIE setup), linker script
-│       └── hal/       ← uart.c, timer.c, plic.c/h, trap.S, gfx_ramfb.c
+│       └── hal/       ← uart.c, timer.c, plic.c/h or gic.c/h, trap*, irq.h, fw_cfg.h, virtio_mmio.h
 ├── kernel/            ← board-agnostic bare-metal layer
 │   ├── mem_natives.h / .c    ← beer.mem namespace (always loaded at boot)
 │   ├── gfx.h / gfx.c         ← framebuffer HAL
+│   ├── gfx_ramfb.h / .c      ← QEMU ramfb via fw-cfg (FW_CFG_BASE from the board's hal/fw_cfg.h)
 │   ├── gfx_natives.h / .c    ← beer.gfx namespace + lib/gfx.beer loader
 │   ├── blob_loader.h / .c    ← shared read→compile→run loader for embedded .beer libs
 │   ├── virtio_blk.h / .c     ← C virtio-blk driver (virtio-mmio, modern transport)
@@ -108,8 +109,10 @@ beer.mem/irq-wait!.
 Board constants reach the beerlang libs through `beer.mem/board` and
 `beer.mem/virtio-mmio-base`/`-stride`/`-slots` (from `hal/virtio_mmio.h`).
 
-Each board also provides `board.mk` exporting `CROSS`, `ARCH_CFLAGS`, `QEMU`, `QEMU_FLAGS`,
-and `HAL_SRCS` (its files in `hal/`; `boot/start.S` is always built).
+Each board also provides `board.mk` exporting `CROSS`, `ARCH_CFLAGS`, `QEMU`,
+`QEMU_MACHINE` (`-M ... -m ...`, also used by `run-gfx`), `QEMU_FLAGS`,
+and `HAL_SRCS` (its files in `hal/`; `boot/start.S` is always built);
+optionally `GFX_SRCS` (default `kernel/gfx_ramfb.c`, which needs `hal/fw_cfg.h`).
 
 ## C library: picolibc
 
@@ -141,7 +144,7 @@ make run  BOARD=virt-armv7
 make BOARD=virt-aarch64            # build for AArch64 virt machine
 make run  BOARD=virt-aarch64       # build + launch in QEMU
 
-# Graphics build (virt-riscv only — opens Cocoa window + REPL on stdio)
+# Graphics build (virt-riscv and virt-armv7 — opens Cocoa window + REPL on stdio)
 make BOARD=virt-riscv BEEROS_GFX=1          # build with beer.gfx
 make run-gfx BOARD=virt-riscv               # macOS (Cocoa)
 make run-gfx BOARD=virt-riscv DISPLAY_BACKEND=gtk   # Linux (GTK)
@@ -181,7 +184,8 @@ poll-clear32      (addr bit)                spin until bit clear
 irq-listen!       (n)                       irq-wait! + call handler once
 irq-loop!         (n)                       irq-listen! forever (for spawned tasks)
 ```
-Also defines named MMIO constants: `uart0-*`, `fw-cfg-*`, `plic-base`, `ramfb-base`.
+Also defines named MMIO constants: `uart0-*`, `fw-cfg-*`, `plic-base`, `ramfb-base`
+(board-aware through `beer.mem/board`: `riscv?`; `pl011-base`, `gicd-base`, `pl031-base` on ARM).
 
 **Interrupt model (cooperative):**
 - `trap.S` trap vector: saves all 31 GPRs → claims PLIC → sets `irq_pending` bit → completes PLIC → `mret`
@@ -324,10 +328,10 @@ or none with `:terminal false` in `beer.edn`). Example: `packages/bounce`.
 
 Two-layer architecture, no beerlang submodule changes:
 
-**Layer 1 — C HAL** (`kernel/gfx.h`, `kernel/gfx.c`, `platform/<board>/hal/gfx_ramfb.c`):
+**Layer 1 — C HAL** (`kernel/gfx.h`, `kernel/gfx.c`, `kernel/gfx_ramfb.c`):
 - `gfx_init(width, height, fb_addr)` — called by platform once the framebuffer address is known
 - `gfx_set_pixel(x, y, color)` / `gfx_fill_rect(x, y, w, h, color)` — XRGB8888 format
-- virt-riscv uses QEMU's `ramfb` device: one fw-cfg DMA handshake at boot maps the buffer to `__fb_start` (`0x8FBC0000`, 4 MiB reserved below the stack by `virt-riscv.ld`, outside the heap). All fw-cfg registers are big-endian — including the DMA address register, so both halves are written through `be32()`.
+- the QEMU boards use the `ramfb` device: one fw-cfg DMA handshake at boot maps the buffer to `__fb_start` (`0x8FBC0000` on virt-riscv, `0x4FBC0000` on virt-armv7; 4 MiB reserved below the stack by the linker script, outside the heap). All fw-cfg registers are big-endian — including the DMA address register, so both halves are written through `be32()`.
 
 **Layer 2 — `beer.gfx` namespace** (`kernel/gfx_natives.c`, `lib/gfx.beer`):
 - Natives registered at boot: `set-pixel!`, `fill-rect!`, `width`, `height`, `rgb`, `clear!`,
@@ -350,7 +354,8 @@ The blob generation rule: `make kernel/gfx_beer_blob.h` (runs automatically as p
 
 virt-armv7 (32-bit, the phone path: `docs/phone.md`) boots to the serial
 REPL with the disk; UART receive by interrupt (GICv2, `hal/gic.c`; the
-interrupt keys work), no graphics yet. Its `start.S` turns the MMU on
+interrupt keys work); `make run-gfx BOARD=virt-armv7` runs the WM,
+terminals, help, beermacs and packages as on virt-riscv. Its `start.S` turns the MMU on
 (identity map, RAM cacheable) because unaligned accesses fault with it off;
 its IRQ entry saves the caller-saved integer and VFP registers. Toolchain: `scripts/setup-toolchain.sh armv7`.
 

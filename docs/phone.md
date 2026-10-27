@@ -22,7 +22,10 @@ the end).
    REPL, mounts the disk, runs tasks, bigints, sha256; fatal exceptions
    are reported. Step 2 done (2026-10-27): GICv2, PL011 receive by
    interrupt; Ctrl-C, Ctrl-\ and BREAK interrupt a form; VFP state
-   survives interrupts. Next: ramfb and virtio input (step 3).
+   survives interrupts. Step 3 done (2026-10-27): ramfb (shared
+   `kernel/gfx_ramfb.c`) and virtio keyboard/mouse; the WM, terminals,
+   help, beermacs and `bounce` run on ARMv7. QEMU part finished; next
+   is the phone itself (stage 2 below).
 2. Boot on the phone: UART, timer, GIC, framebuffer, watchdog. A REPL on
    serial, drawing on the screen.
 3. A handheld: touch, keys, eMMC, backlight, charging.

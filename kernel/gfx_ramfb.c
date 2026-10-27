@@ -2,7 +2,9 @@
  *
  * ramfb exposes a raw linear framebuffer backed by guest RAM. The only
  * hardware interaction is a one-time DMA write to the fw-cfg controller
- * at 0x10100000 that tells QEMU where the buffer lives and its geometry.
+ * (FW_CFG_BASE from the board's hal/fw_cfg.h; same register layout on
+ * every QEMU virt machine) that tells QEMU where the buffer lives and its
+ * geometry.
  *
  * After gfx_init_ramfb() returns, writing 32-bit XRGB8888 values to
  * FB_ADDR draws pixels on the QEMU display window.
@@ -16,9 +18,9 @@
 #include <string.h>
 #include "gfx_ramfb.h"
 #include "gfx.h"
+#include "fw_cfg.h"
 
-/* ── fw-cfg MMIO registers (RISC-V MMIO variant) ─────────────────────── */
-#define FW_CFG_BASE      0x10100000UL
+/* ── fw-cfg MMIO registers ────────────────────────────────────────────── */
 #define FW_CFG_DATA      (*(volatile uint8_t  *)(FW_CFG_BASE + 0x00))
 #define FW_CFG_SEL       (*(volatile uint16_t *)(FW_CFG_BASE + 0x08))
 #define FW_CFG_DMA_HI    (*(volatile uint32_t *)(FW_CFG_BASE + 0x10))
@@ -31,7 +33,7 @@
 #define FW_CFG_FILE_DIR   0x0019
 
 /* ── framebuffer parameters ───────────────────────────────────────────── */
-extern char __fb_start[];      /* reserved by virt-riscv.ld, outside the heap */
+extern char __fb_start[];      /* reserved by the board's linker script, outside the heap */
 #define FB_ADDR      ((uintptr_t)__fb_start)
 #define FB_WIDTH     1280
 #define FB_HEIGHT    720

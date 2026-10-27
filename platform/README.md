@@ -17,11 +17,12 @@ platform/
         ├── timer.h       ← HAL interface
         ├── timer.c       ← board-specific timer (wraps rdtime + freq)
         ├── irq.h         ← irq_enable(irq, prio) for beer.mem/irq-enable!
+        ├── fw_cfg.h      ← FW_CFG_BASE, for kernel/gfx_ramfb.c
         └── virtio_mmio.h ← VIRTIO_MMIO_BASE / _STRIDE / _SLOTS
 ```
 
-Boards: `virt-riscv` (complete), `virt-armv7` (serial REPL + disk, GIC,
-no graphics yet), `virt-aarch64` (never built).
+Boards: `virt-riscv` (complete), `virt-armv7` (serial REPL, disk, GIC,
+ramfb + virtio input: the full desktop), `virt-aarch64` (never built).
 
 ## HAL contract
 

@@ -23,7 +23,8 @@ BOARD ?= $(error Please set BOARD=<name> — e.g. make BOARD=virt-riscv)
 CROSS       ?= riscv64-elf
 ARCH_CFLAGS ?= -march=rv64gc -mabi=lp64d
 QEMU        ?= qemu-system-riscv64
-QEMU_FLAGS  ?= -M virt -m 256M -nographic -bios none -serial mon:stdio
+QEMU_MACHINE ?= -M virt -m 256M -bios none
+QEMU_FLAGS  ?= $(QEMU_MACHINE) -nographic -serial mon:stdio
 
 CC_PREFIX ?=
 CC      = $(CC_PREFIX)$(CROSS)-gcc
@@ -71,9 +72,11 @@ KERNEL_SRCS = \
 	kernel/beer_libs.c \
 	kernel/console.c
 
+# GFX_SRCS: the board's framebuffer driver (gfx_init_ramfb); QEMU's ramfb
+# by default, which needs the board's hal/fw_cfg.h
+GFX_SRCS ?= kernel/gfx_ramfb.c
 ifdef BEEROS_GFX
-KERNEL_SRCS   += kernel/gfx.c kernel/gfx_natives.c
-PLATFORM_SRCS += $(PLATFORM_DIR)/hal/gfx_ramfb.c
+KERNEL_SRCS   += kernel/gfx.c kernel/gfx_natives.c $(GFX_SRCS)
 endif
 
 ALL_SRCS = $(BEER_SRCS) $(BEER_VENDOR_SRCS) $(PLATFORM_SRCS) $(KERNEL_SRCS)
@@ -197,7 +200,7 @@ DISPLAY_BACKEND ?= cocoa
 run-gfx: DISK ?= $(DISK_IMG)
 run-gfx: _check_picolibc kernel/gfx_beer_blob.h $(if $(filter undefined,$(origin DISK)),disk-present)
 	$(MAKE) BOARD=$(BOARD) BEEROS_GFX=1
-	$(QEMU) -M virt -m 256M -bios none \
+	$(QEMU) $(QEMU_MACHINE) \
 	  -device ramfb -display $(DISPLAY_BACKEND) \
 	  -serial stdio -global virtio-mmio.force-legacy=false $(DISK_FLAGS) $(INPUT_FLAGS) \
 	  -kernel beeros.elf

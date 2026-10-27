@@ -18,6 +18,10 @@ the end).
    a printf/libm test ran under `qemu-system-arm -M virt -cpu cortex-a7`
    (2026-10-26). Remember: with the MMU off all memory is strongly
    ordered and unaligned accesses fault.
+   Step 1 done (2026-10-27): `platform/virt-armv7` boots to the serial
+   REPL, mounts the disk, runs tasks, bigints, sha256; fatal exceptions
+   are reported. Next: GIC + UART receive interrupt (step 2), virtio
+   input and ramfb (step 3).
 2. Boot on the phone: UART, timer, GIC, framebuffer, watchdog. A REPL on
    serial, drawing on the screen.
 3. A handheld: touch, keys, eMMC, backlight, charging.

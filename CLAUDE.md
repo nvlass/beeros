@@ -101,7 +101,14 @@ Optional for graphics:
 void gfx_init_ramfb(void);   // configure hardware framebuffer; calls gfx_init()
 ```
 
-Each board also provides `board.mk` exporting `CROSS`, `ARCH_CFLAGS`, `QEMU`, `QEMU_FLAGS`.
+Interrupts: `hal/irq.h` gives `irq_enable(irq, prio)` (PLIC on virt-riscv, a
+no-op stub on the ARM boards until the GIC lands); the board's trap handler
+calls `mem_irq_raise(irq)` (kernel/mem_natives.c) for beer.mem/irq-wait!.
+Board constants reach the beerlang libs through `beer.mem/board` and
+`beer.mem/virtio-mmio-base`/`-stride`/`-slots` (from `hal/virtio_mmio.h`).
+
+Each board also provides `board.mk` exporting `CROSS`, `ARCH_CFLAGS`, `QEMU`, `QEMU_FLAGS`,
+and `HAL_SRCS` (its files in `hal/`; `boot/start.S` is always built).
 
 ## C library: picolibc
 
@@ -126,6 +133,9 @@ make BOARD=virt-riscv PICOLIBC_PREFIX=/your/path
 # QEMU targets (no hardware needed)
 make BOARD=virt-riscv              # build for RISC-V virt machine
 make run  BOARD=virt-riscv         # build + launch in QEMU (Ctrl+A X to quit)
+
+make BOARD=virt-armv7              # build for 32-bit ARM (Cortex-A7) virt machine
+make run  BOARD=virt-armv7
 
 make BOARD=virt-aarch64            # build for AArch64 virt machine
 make run  BOARD=virt-aarch64       # build + launch in QEMU
@@ -270,7 +280,8 @@ BREAK and Ctrl-Alt-Esc always call `vm_request_interrupt()`; `Ctrl-C` does
 while a form runs (`beer.tty/ctrl-c-interrupts!` turns that off). beerlang
 unwinds the REPL's form (finally yes, catch no); the REPL then calls
 `beer.tty/recover!`. Test BREAK with QMP `chardev-send-break` (id
-`serial0`). `mem_trap_handler` halts with mcause/mepc on an exception.
+`serial0`). `trap_handler` (virt-riscv `hal/trap_handler.c`) halts with mcause/mepc on an
+exception; virt-armv7's vectors report through `exception_fatal` (`hal/exceptions.c`).
 
 **Linker script.** `.tbss` is NOBITS and takes no address space, but `tp`
 points at the one TLS copy, so `virt-riscv.ld` reserves it
@@ -333,9 +344,15 @@ The blob generation rule: `make kernel/gfx_beer_blob.h` (runs automatically as p
 | Board | QEMU command | UART | Timer |
 |---|---|---|---|
 | `virt-riscv` | `qemu-system-riscv64 -M virt` | NS16550A @ `0x10000000` | `rdtime` CSR (10 MHz) |
+| `virt-armv7` | `qemu-system-arm -M virt -cpu cortex-a7` | PL011 @ `0x09000000` | CNTPCT via `mrrc` (62.5 MHz) |
 | `virt-aarch64` | `qemu-system-aarch64 -M virt -cpu cortex-a53` | PL011 @ `0x09000000` | `CNTPCT_EL0` (62.5 MHz) |
 
-Both load the ELF via `-kernel beeros.elf` and map UART0 to stdio (`-serial mon:stdio -nographic`).
+virt-armv7 (32-bit, the phone path: `docs/phone.md`) boots to the serial
+REPL with the disk; no interrupts yet (polled UART, no GIC), no graphics.
+Its `start.S` turns the MMU on (identity map, RAM cacheable) because
+unaligned accesses fault with it off. Toolchain: `scripts/setup-toolchain.sh armv7`.
+
+All load the ELF via `-kernel beeros.elf` and map UART0 to stdio (`-serial mon:stdio -nographic`).
 
 ## Roadmap
 

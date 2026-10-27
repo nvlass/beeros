@@ -87,9 +87,12 @@
 ;; ramfb framebuffer (configured by beer.gfx when loaded)
 (def ramfb-base   0x8FBC0000)   ; __fb_start in virt-riscv.ld
 (def rtc-base     0x101000)     ; goldfish RTC: ns since 1970, low word first
+(def pl031-base   0x09010000)   ; ARM virt: PL031 RTC, seconds since 1970
 
 (defn unix-time
-  "Seconds since 1970 from the RTC (QEMU virt's goldfish RTC)."
+  "Seconds since 1970 from the RTC (QEMU virt: goldfish on riscv, PL031 on ARM)."
   []
-  (let [lo (read32 rtc-base) hi (read32 (+ rtc-base 4))]
-    (quot (+ lo (bit-shift-left hi 32)) 1000000000)))
+  (if (= board "virt-riscv")
+    (let [lo (read32 rtc-base) hi (read32 (+ rtc-base 4))]
+      (quot (+ lo (bit-shift-left hi 32)) 1000000000))
+    (read32 pl031-base)))

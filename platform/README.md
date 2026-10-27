@@ -7,19 +7,26 @@ Board-specific code lives here, one subdirectory per board.
 ```
 platform/
 └── <board-name>/
+    ├── board.mk          ← CROSS, ARCH_CFLAGS, QEMU, QEMU_FLAGS, HAL_SRCS
     ├── boot/
-    │   ├── start.S       ← RISC-V entry: set sp, clear BSS, call beeros_main()
+    │   ├── start.S       ← entry: stacks, FPU, BSS/TLS, (MMU), call beeros_main()
     │   └── <board>.ld    ← linker script (DDR base address, stack, heap regions)
     └── hal/
         ├── uart.h        ← HAL interface (same for every board)
         ├── uart.c        ← board-specific UART implementation
         ├── timer.h       ← HAL interface
-        └── timer.c       ← board-specific timer (wraps rdtime + freq)
+        ├── timer.c       ← board-specific timer (wraps rdtime + freq)
+        ├── irq.h         ← irq_enable(irq, prio) for beer.mem/irq-enable!
+        └── virtio_mmio.h ← VIRTIO_MMIO_BASE / _STRIDE / _SLOTS
 ```
+
+Boards: `virt-riscv` (complete), `virt-armv7` (serial REPL + disk, no
+interrupts yet), `virt-aarch64` (never built).
 
 ## HAL contract
 
-Every board HAL must implement these two headers exactly:
+Every board HAL must implement these two headers exactly (plus `irq.h`
+and `virtio_mmio.h` above):
 
 ### uart.h
 

@@ -1,7 +1,7 @@
 /* trap.S — M-mode trap handler for RISC-V virt
  *
  * Saves all 31 GPRs plus mepc and mcause into a static TrapFrame in .bss,
- * calls mem_trap_handler() to claim the PLIC IRQ and set irq_pending, then
+ * calls trap_handler() (trap_handler.c) to claim the PLIC IRQ and set irq_pending, then
  * restores all registers and returns via mret.
  *
  * mtvec is pointed here by start.S before calling beeros_main().
@@ -67,7 +67,7 @@ trap_vector:
         ld      sp, 8(t0)          /* restore sp so C has a valid stack */
         addi    sp, sp, -16        /* minimal frame for ABI compliance */
 
-        call    mem_trap_handler
+        call    trap_handler
 
         addi    sp, sp, 16
 

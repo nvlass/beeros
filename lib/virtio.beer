@@ -5,11 +5,11 @@
 
 (ns beer.virtio)
 
-;; ── transport: QEMU virt (riscv) has 8 virtio-mmio slots ──────────────────
+;; ── transport: the board's virtio-mmio slots (its hal/virtio_mmio.h) ──────
 
-(def mmio-base   0x10001000)
-(def mmio-stride 0x1000)
-(def mmio-slots  8)
+(def mmio-base   beer.mem/virtio-mmio-base)
+(def mmio-stride beer.mem/virtio-mmio-stride)
+(def mmio-slots  beer.mem/virtio-mmio-slots)
 
 ;; ── virtio-mmio registers (virtio 1.x §4.2.2) ─────────────────────────────
 

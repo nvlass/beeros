@@ -1,6 +1,8 @@
 #ifndef MEM_NATIVES_H
 #define MEM_NATIVES_H
 
+#include <stdint.h>
+
 /* Register the beer.mem namespace and its 16 native primitives. */
 void mem_register_natives(void);
 
@@ -8,8 +10,8 @@ void mem_register_natives(void);
  * irq-listen!, and named MMIO address constants). */
 void mem_load_library(void);
 
-/* Called from platform/virt-riscv/hal/trap.S after registers are saved:
- * claims the PLIC IRQ, sets the irq_pending bit, completes the claim. */
-void mem_trap_handler(void);
+/* Called by the board's interrupt handler for a claimed IRQ: sets its
+ * irq_pending bit, which irq-wait! / irq-pending? consume. */
+void mem_irq_raise(uint32_t irq);
 
 #endif /* MEM_NATIVES_H */

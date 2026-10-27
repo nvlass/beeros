@@ -1,13 +1,14 @@
 /* mem_natives.c — beer.mem namespace for beeros
  *
  * Provides raw MMIO read/write, memory fences, address-of (for DMA buffers),
- * and cooperative interrupt handling via the RISC-V PLIC.
+ * and cooperative interrupt handling (the board's irq.h: PLIC, GIC, ...).
  *
  * Zero beerlang submodule changes. The 4-line reg() helper is replicated from
  * beerlang/src/runtime/core.c (it is static there, not exported).
  *
  * Interrupt model (cooperative):
- *   - trap.S trap_vector → mem_trap_handler() → sets irq_pending bit → mret
+ *   - the board's trap handler (e.g. virt-riscv hal/trap_handler.c) claims the IRQ and
+ *     calls mem_irq_raise(), which sets its irq_pending bit
  *   - mem/irq-wait! spins (with memory barrier) until the bit appears, then
  *     clears it and returns; the beerlang caller dispatches the stored handler
  *   - mem/irq-listen! (in lib/mem.beer) wraps irq-wait! + irq-handler + call
@@ -37,8 +38,8 @@
 #include "vm.h"
 #include "scheduler.h"
 #include "vector.h"
-#include "uart.h"
-#include "plic.h"
+#include "irq.h"
+#include "virtio_mmio.h"
 #include "blob_loader.h"
 
 /* Generated at build time: xxd -i lib/mem.beer > kernel/mem_beer_blob.h */
@@ -49,34 +50,9 @@
 static Value          irq_handlers[MAX_IRQS];
 static volatile uint64_t irq_pending;   /* bit n set by trap handler */
 
-/* Saved by trap.S: x1-x31, then mepc and mcause */
-extern uint64_t g_trap_frame[33];
-
-static void put_hex(uint64_t v) {
-    for (int i = 60; i >= 0; i -= 4) uart_putc("0123456789abcdef"[(v >> i) & 0xF]);
-}
-
-/* Called from trap.S trap_vector after registers are saved */
-void mem_trap_handler(void) {
-    uint64_t mcause = g_trap_frame[32];
-    if (!(mcause >> 63)) {
-        /* An exception: returning would re-run the faulting instruction */
-        uart_puts("\r\n[beeros] fatal trap: mcause=0x"); put_hex(mcause);
-        uart_puts(" mepc=0x"); put_hex(g_trap_frame[31]);
-        uint64_t mtval;
-        __asm__ volatile("csrr %0, mtval" : "=r"(mtval));
-        uart_puts(" mtval=0x"); put_hex(mtval);
-        uart_puts(" ra=0x"); put_hex(g_trap_frame[0]);
-        uart_puts("\r\n");
-        for (;;) __asm__ volatile("wfi");
-    }
-    uint32_t irq = plic_claim();
-    if (irq == UART_IRQ) uart_rx_isr();   /* console input: kernel/console.c */
-    if (irq > 0 && irq < MAX_IRQS) {
-        irq_pending |= (1ULL << irq);
-        plic_complete(irq);
-    }
-    /* Spurious or out-of-range IRQ: just complete with 0 (no-op for PLIC) */
+/* Called by the board's interrupt handler (interrupt context) */
+void mem_irq_raise(uint32_t irq) {
+    if (irq > 0 && irq < MAX_IRQS) irq_pending |= (1ULL << irq);
 }
 
 /* ── reg() helper — replicated from core.c (static there) ──────────────── */
@@ -84,6 +60,11 @@ static void reg(Namespace* ns, const char* name, NativeFn fn) {
     Value f = native_function_new(-1, fn, name);
     namespace_define(ns, symbol_intern(name), f);
     object_release(f);
+}
+
+static void def_value(Namespace* ns, const char* name, Value v) {
+    namespace_define(ns, symbol_intern(name), v);
+    if (is_pointer(v)) object_release(v);
 }
 
 /* ── address extraction helper ──────────────────────────────────────────── */
@@ -153,7 +134,7 @@ static Value native_mem_fence(VM* vm, int argc, Value* argv) {
     (void)vm; (void)argc; (void)argv;
 #ifdef __riscv
     __asm__ volatile("fence rw,rw" ::: "memory");
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__arm__)
     __asm__ volatile("dmb sy" ::: "memory");
 #else
     __asm__ volatile("" ::: "memory");
@@ -165,7 +146,7 @@ static Value native_mem_fence_i(VM* vm, int argc, Value* argv) {
     (void)vm; (void)argc; (void)argv;
 #ifdef __riscv
     __asm__ volatile("fence.i" ::: "memory");
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__arm__)
     __asm__ volatile("isb" ::: "memory");
 #else
     __asm__ volatile("" ::: "memory");
@@ -220,13 +201,13 @@ static Value native_mem_irq_handler(VM* vm, int argc, Value* argv) {
     return h;
 }
 
-/* (mem/irq-enable! n priority) — configure PLIC for IRQ n */
+/* (mem/irq-enable! n priority) — configure the interrupt controller for IRQ n */
 static Value native_mem_irq_enable(VM* vm, int argc, Value* argv) {
     (void)vm;
     if (argc < 2 || !is_fixnum(argv[0]) || !is_fixnum(argv[1])) return VALUE_NIL;
     int n    = (int)untag_fixnum(argv[0]);
     int prio = (int)untag_fixnum(argv[1]);
-    plic_enable(n, prio);
+    irq_enable(n, prio);
     return VALUE_NIL;
 }
 
@@ -277,12 +258,12 @@ static const NativeDoc beer_mem_docs[] = {
     { "write16!", "([addr v])", "Volatile 16-bit write of v at addr." },
     { "write32!", "([addr v])", "Volatile 32-bit write of v at addr." },
     { "write64!", "([addr v])", "Volatile 64-bit write of v at addr." },
-    { "fence", "([])", "Memory barrier (RISC-V fence rw,rw): order MMIO and DMA accesses." },
-    { "fence-i", "([])", "Instruction-cache barrier (fence.i), after writing code to memory." },
+    { "fence", "([])", "Memory barrier (RISC-V fence rw,rw, ARM dmb sy): order MMIO and DMA accesses." },
+    { "fence-i", "([])", "Instruction-cache barrier (RISC-V fence.i, ARM isb), after writing code to memory." },
     { "addr-of", "([x])", "Physical address of a ByteBuffer's (or string's) data, for DMA; 0 for other values." },
-    { "irq-register!", "([n f])", "Store fn f as the handler for PLIC interrupt n (called by irq-listen!)." },
+    { "irq-register!", "([n f])", "Store fn f as the handler for interrupt n (called by irq-listen!)." },
     { "irq-handler", "([n])", "The handler stored for interrupt n, or nil." },
-    { "irq-enable!", "([n prio])", "Enable PLIC interrupt n at priority prio." },
+    { "irq-enable!", "([n prio])", "Enable interrupt n at priority prio in the board's interrupt controller." },
     { "irq-pending?", "([n])", "Has interrupt n fired since it was last waited for? Never blocks." },
     { "irq-wait!", "([n])", "Wait (yielding to other tasks) until interrupt n fires, then clear it." },
 };
@@ -312,6 +293,12 @@ void mem_register_natives(void) {
     reg(ns, "irq-enable!",    native_mem_irq_enable);
     reg(ns, "irq-pending?",   native_mem_irq_pending);
     reg(ns, "irq-wait!",      native_mem_irq_wait);
+
+    /* The board, for the libraries' board-specific constants */
+    def_value(ns, "board",              string_from_cstr(BEEROS_BOARD));
+    def_value(ns, "virtio-mmio-base",   make_fixnum((int64_t)VIRTIO_MMIO_BASE));
+    def_value(ns, "virtio-mmio-stride", make_fixnum((int64_t)VIRTIO_MMIO_STRIDE));
+    def_value(ns, "virtio-mmio-slots",  make_fixnum(VIRTIO_MMIO_SLOTS));
 }
 
 /* ── load embedded lib/mem.beer ─────────────────────────────────────────── */

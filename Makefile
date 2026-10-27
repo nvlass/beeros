@@ -56,12 +56,8 @@ include $(BEER_ROOT)/beerlang.mk
 # ── platform + kernel sources ──────────────────────────────────────────
 PLATFORM_DIR  = platform/$(BOARD)
 
-PLATFORM_SRCS = \
-	$(PLATFORM_DIR)/boot/start.S \
-	$(PLATFORM_DIR)/hal/uart.c \
-	$(PLATFORM_DIR)/hal/timer.c \
-	$(PLATFORM_DIR)/hal/plic.c \
-	$(PLATFORM_DIR)/hal/trap.S
+# HAL_SRCS: the board's files in hal/, from its board.mk
+PLATFORM_SRCS = $(PLATFORM_DIR)/boot/start.S $(addprefix $(PLATFORM_DIR)/hal/,$(HAL_SRCS))
 
 KERNEL_SRCS = \
 	kernel/repl_uart.c \
@@ -98,6 +94,7 @@ CFLAGS = \
 	-D_POSIX_MONOTONIC_CLOCK=200112L \
 	-DBEEROS \
 	-D_BEEROS_$(BOARD_UPPER) \
+	-DBEEROS_BOARD=\"$(BOARD)\" \
 	-DLOG_DISABLED \
 	$(if $(BEEROS_GFX),-DBEEROS_GFX)
 

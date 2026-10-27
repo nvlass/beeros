@@ -82,6 +82,12 @@ file system types are pluggable (`register-type!`). Next:
 - More Plan 9-ish files: `/srv` entries for actors (post a mailbox),
   `/dev/cons`-style windows, `/proc`-like task listing.
 
+### beeros on a phone
+
+Not started. Notes, checklist and candidate devices: `docs/phone.md`
+(Turbo-X e3 in hand: Spreadtrum SC7731C, 4× Cortex-A7). QEMU first:
+`platform/virt-armv7`.
+
 ## beermacs
 
 - Undo: redo (undo as an edit, like Emacs), smaller groups of

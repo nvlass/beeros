@@ -54,6 +54,38 @@ stage 4 another 2–3N, stage 5 never ends. One driver per chip on this
 phone, no framework; the modem being an AT-command black box keeps
 telephony small.
 
+## Keeping the core generic and hackable
+
+Phone code lives in `platform/<phone>/` or in a package; core `lib/` and
+`kernel/` never mention the phone, and deleting the board directory
+removes the experiment. Phone drivers plug into interfaces the core
+already has: `beer.blk/register-device!` (RAM disk, eMMC),
+`beer.input/emit!` (touch, keys), `GFX_SRCS`/`gfx_init` (display), the
+HAL `uart_*`; the dialer and SMS are a package. When the phone needs a
+core change, it must be a generic mechanism ("a board picks its boot
+libraries"), not a phone feature ("load the modem driver" goes in the
+board's `init.beer`); a missing interface is added generically.
+
+Hackability rule: the running system stays "the code you see is the code
+that runs", and every build-time indirection ships with a way to see it.
+A learner should be able to ask where a file came from and get an answer
+from a command or the REPL, not only from a doc.
+
+Build each hook when a stage needs it, not before:
+
+| Stage | Hook | Notes |
+|---|---|---|
+| 2 (first boot) | per-board `BEER_LIBS` in `board.mk` | The virtio probe pokes `0x0a000000`, which is not virtio on the SC7731C. Default reproduces today's list. |
+| 2 | `platform/<board>/lib/*.beer` embedded | Boot-critical drivers (display, keys, RAM disk) before any file system. Generate the loader table from `BEER_LIBS` instead of the hand-kept `kernel/beer_libs.c`. |
+| 3 (own rootfs) | `platform/<board>/rootfs/` overlay | `make disk` copies `rootfs/` then the board's tree on top. Replacing files allowed only under `etc/`; the build fails if an overlay shadows anything else (no quiet forks of `wm.beer`; ship `/lib/beer/board/...` and select it in `/etc/beeros.edn`). |
+| 3, with the overlay | `make board-info BOARD=...` | Prints HAL sources, embedded libs in load order, overlay files and what they replace. |
+| 3, with the overlay | `/etc/board.edn` written by `make disk` | `{:board "..." :overlay [...]}`, readable from the REPL and `beer.help`. |
+| 3 | "anatomy of a board" in `platform/README.md` | One QEMU board (virt-armv7) walked from `board.mk` to the prompt. |
+
+Namespaces: `beer.sprd.*` for the chip, `beer.board` for the device's
+wiring; promote chip drivers to `lib/sprd/` only when a second device
+uses them.
+
 ## To check (read-only, no risk)
 
 ```
@@ -71,6 +103,67 @@ adb reboot bootloader && fastboot getvar all
   can't give.
 - **Before writing anything**: full flash dump with `spd_dump`,
   including calibration/IMEI partitions (can't be recreated).
+
+## Findings (2026-10-28)
+
+- getprop: `ro.boot.hardware` `sp7731c_fs280` (ODM board code), Android
+  6.0 MRA58K, boot image built 2017-03-28, `user/release-keys`,
+  `ro.secure=1` (normal retail build: no root shell; says nothing about
+  secure boot). No `ro.boot.verifiedbootstate`. `/proc/cmdline` is
+  permission denied (SELinux) on this build.
+- Fastboot mode shows "fastboot mode" over the logo; the phone enumerates
+  as `18d1:0fff` "Spreadtrum fastboot Gadget", interface ff/42/03, bulk
+  0x85 in / 0x06 out, USB 2.0 high speed.
+- **macOS (Apple Silicon) never sets a configuration** on this gadget
+  (device class 0xff), so no interface is published and `fastboot
+  devices` stays empty. Fix: set configuration 1 once through libusb
+  (`/opt/homebrew/lib/libusb-1.0.dylib`, ctypes); after that the
+  stock `fastboot` sees it. Needed again after each re-enumeration.
+- The bootloader's fastboot is a minimal "1.0": `getvar version` = 1.0,
+  every other variable (`product`, `unlocked`, `secure`, `all`,
+  `max-download-size`, ...) answers an empty `OKAY`. So the lock state
+  can't be read: whether an unsigned `fastboot boot` runs (RAM only,
+  nothing written) has to be tried.
+- Security patch 2017-02-05: Dirty COW and the easy temporary roots are
+  closed, so no reading partitions from Android.
+- FDLs: from the VIWA i6 firmware (same ODM project), `VIWA-i6-V11-20170918.pac`
+  (sha256 `99dba8f5...d3579561`, PAC CRCs check out), unpacked with
+  `spreadtrum_flash/unpac` into `~/work/turbo-x-e3/fdl/`. FDL1 28 KB at
+  `0x50000000` (iRAM, "DDR init"), FDL2 517 KB at `0x9f000000`,
+  byte-identical to the PAC's `u-boot.bin`. Its kernel says
+  `androidboot.hardware=sp7731c_fs280_32v4`; the Turbo-X says
+  `sp7731c_fs280`: same board project, maybe not the same variant, so use
+  them read-only.
+- Device tree (VIWA boot.img, model "Spreadtrum SP8835EB board"; to be
+  confirmed against the Turbo-X's own boot partition once dumped):
+  RAM `0x80000000`, 512 MiB. GIC (cortex-a15/a9-gic) distributor
+  `0x12001000`, CPU interface `0x12002000`. UARTs `sprd,serial` at
+  `0x70000000`/`0x70100000`/`0x70200000` (SPI 2/3/4); console is ttyS1 =
+  `0x70100000`, 115200. No `arm,armv7-timer` node: Spreadtrum's own
+  timers (`sprd,scx35-timer`, `0x40230000`, ...), so check CNTFRQ/CNTPCT
+  before relying on the generic timer. Display `sprd,sprdfb` at
+  `0x20800000`. eMMC/SD `sprd,sdhost-3.0` at `0x20600000`/`0x20300000`.
+  Watchdog `sprd,sprd-wdt` `0x40290000` (plus one in the PMIC over ADI).
+  I2C at `0x70500000`–`0x70800000`.
+- spd_dump from macOS (2026-10-29): the phone shows up as `1782:4d00`,
+  one interface, bulk 0x85/0x06 (512), no configuration selected (same
+  macOS problem as fastboot; a local patch sets configuration 1 when
+  none is active and clears both endpoints). The first `CHECK_BAUD`
+  (`7e`) is accepted but never answered; after a few seconds the phone
+  boots Android. The volume key was let go when the screen came on: in
+  boot ROM download mode the screen stays black, so keep holding ~10 s.
+  Next: the stock spd_dump on Linux, read-only, irreplaceable partitions
+  first (`prodnv`, `miscdata`, `w*nv*`, `wcn*nv*`, `persist`, `sysinfo`),
+  then `boot`, `recovery`, `splloader`, `uboot`; `partition_list` last
+  (old FDL2s may not support it, and spd_dump stops at the first error).
+  ```
+  spd_dump --wait 300 fdl fdl1.bin 0x50000000 fdl fdl2.bin 0x9f000000 \
+    read_part prodnv 0 5M prodnv.img read_part miscdata 0 1M miscdata.img \
+    ... partition_list partition.xml power_off
+  ```
+- Still to read from Android without root: `ls /sys/bus/platform/devices`
+  (base addresses), `ls -l /dev/block/platform/*/by-name` (partitions),
+  `/sys/firmware/devicetree/base/model`.
 
 ## Other devices
 

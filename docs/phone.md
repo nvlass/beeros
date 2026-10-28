@@ -161,6 +161,24 @@ adb reboot bootloader && fastboot getvar all
     read_part prodnv 0 5M prodnv.img read_part miscdata 0 1M miscdata.img \
     ... partition_list partition.xml power_off
   ```
+- **Boot ROM: hold volume UP** while plugging in (volume down does
+  nothing; every plug-in shows `1782:4d00` for a moment, which is what
+  the attempts above caught). The screen stays black. Stock spd_dump
+  works on macOS (the configuration is set this time; the patches are
+  reverted). BROM answers `SPRD3`: **no secure boot**, it runs unsigned
+  code we send. So beeros can be loaded over USB from the boot ROM
+  (after FDL1-style DDR init), no flashing.
+- Backup (2026-10-29), `~/work/turbo-x-e3/dump/` with `SHA256SUMS`:
+  prodnv, miscdata (starts with the serial), wfixnv1/2, wruntimenv2,
+  wcnfixnv1/2, wcnruntimenv2, persist, sysinfo, boot, recovery, misc,
+  logo, fbootlogo, splloader, uboot. Not found by those names:
+  `wruntimenv1`, `wcnruntimenv1`. `partition_list` is unsupported by this
+  FDL2 (0xffffffff). Still to do: `system`/`userdata`/`cache` on a larger
+  disk; copy the backup off this machine.
+- The Turbo-X's own device tree (its boot.img) matches the VIWA one
+  except: **RAM 1 GiB** (`0x80000000`–`0xC0000000`), reserved regions
+  shifted, touch is FocalTech (`0x38`) or Goodix on I2C. Its `uboot`
+  differs from VIWA's build.
 - Still to read from Android without root: `ls /sys/bus/platform/devices`
   (base addresses), `ls -l /dev/block/platform/*/by-name` (partitions),
   `/sys/firmware/devicetree/base/model`.

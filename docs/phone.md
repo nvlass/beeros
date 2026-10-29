@@ -179,8 +179,10 @@ adb reboot bootloader && fastboot getvar all
   logo, fbootlogo, splloader, uboot; modem firmware wmodem (`SCI1`),
   wdsp, wcnmodem (second run, `keep_charge 1`, ended with `power_off`). Not found by those names:
   `wruntimenv1`, `wcnruntimenv1`. `partition_list` is unsupported by this
-  FDL2 (0xffffffff). Still to do: `system`/`userdata`/`cache` on a larger
-  disk; copy the backup off this machine.
+  FDL2 (0xffffffff). `system` (2100 MiB, sha256 `c93b1bca...b33e90fd`) streamed
+  through a named pipe, `gzip -1` and ssh to an external drive
+  (`system.img.gz`, 1.06 GB); `userdata` and `cache` skipped (wiped
+  company phone). Copies on an external drive and an SD card.
 - The Turbo-X's own device tree (its boot.img) matches the VIWA one
   except: **RAM 1 GiB** (`0x80000000`–`0xC0000000`), reserved regions
   shifted, touch is FocalTech (`0x38`) or Goodix on I2C. Its `uboot`

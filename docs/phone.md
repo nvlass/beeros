@@ -163,15 +163,21 @@ adb reboot bootloader && fastboot getvar all
   ```
 - **Boot ROM: hold volume UP** while plugging in (volume down does
   nothing; every plug-in shows `1782:4d00` for a moment, which is what
-  the attempts above caught). The screen stays black. Stock spd_dump
-  works on macOS (the configuration is set this time; the patches are
-  reverted). BROM answers `SPRD3`: **no secure boot**, it runs unsigned
+  the attempts above caught). The screen stays black. The run that
+  worked used a patched spd_dump (`~/work/turbo-x-e3/spd_dump-macos.patch`:
+  set configuration if none, clear endpoints, retry the first
+  `CHECK_BAUD`); whether stock works on macOS is untested (later stock
+  runs hit a phone still in FDL2). **Always pass `keep_charge 1` and end
+  with `power_off`**: a run that stops on an error leaves FDL2 running,
+  not charging, and the phone stays on USB as `4d00` until the battery
+  comes out; about an hour of that drained it from 100% to 0%. BROM answers `SPRD3`: **no secure boot**, it runs unsigned
   code we send. So beeros can be loaded over USB from the boot ROM
   (after FDL1-style DDR init), no flashing.
 - Backup (2026-10-29), `~/work/turbo-x-e3/dump/` with `SHA256SUMS`:
   prodnv, miscdata (starts with the serial), wfixnv1/2, wruntimenv2,
   wcnfixnv1/2, wcnruntimenv2, persist, sysinfo, boot, recovery, misc,
-  logo, fbootlogo, splloader, uboot. Not found by those names:
+  logo, fbootlogo, splloader, uboot; modem firmware wmodem (`SCI1`),
+  wdsp, wcnmodem (second run, `keep_charge 1`, ended with `power_off`). Not found by those names:
   `wruntimenv1`, `wcnruntimenv1`. `partition_list` is unsupported by this
   FDL2 (0xffffffff). Still to do: `system`/`userdata`/`cache` on a larger
   disk; copy the backup off this machine.

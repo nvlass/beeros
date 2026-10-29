@@ -187,6 +187,24 @@ adb reboot bootloader && fastboot getvar all
   except: **RAM 1 GiB** (`0x80000000`–`0xC0000000`), reserved regions
   shifted, touch is FocalTech (`0x38`) or Goodix on I2C. Its `uboot`
   differs from VIWA's build.
+- **`fastboot boot` can't work** (2026-10-29, read from the dumped
+  `uboot`, loaded at `0x9f000000`). The command table has `getvar:`,
+  `download:`, `flash:`, `erase:`, `boot`, `reboot`, `powerdown`,
+  `continue`, `reboot-bootloader`. `download:` stores at `0x80000000`
+  (up to `0x1f000000` bytes), but the `boot` handler (`0x9f015ad4`)
+  checks `ANDROID!` in a fixed buffer at `0x9f1aa904` that only the
+  eMMC boot path fills, so in fastboot mode it always answers `bad boot
+  image header` (tried with the stock `boot.img`: download OKAY, boot
+  FAILED, nothing written). It would also copy the kernel to the
+  header's `kernel_addr` as an absolute address (the stock image says
+  `0x8000`, base 0). So no free display from the bootloader: beeros goes
+  in through the boot ROM, in FDL2's place, with the screen black.
+- First signs of life without a serial adapter (its UART is probably
+  1.8 V; a 3.3 V adapter can damage the SoC): a breadcrumb log at a fixed
+  RAM address read back with spd_dump's `read_mem` after a reset —
+  first check that RAM survives a reset and FDL1's DDR init, without
+  beeros — and the vibrator as a status signal. Never write PMIC
+  regulator voltages.
 - Still to read from Android without root: `ls /sys/bus/platform/devices`
   (base addresses), `ls -l /dev/block/platform/*/by-name` (partitions),
   `/sys/firmware/devicetree/base/model`.

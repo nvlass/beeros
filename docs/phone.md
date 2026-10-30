@@ -201,10 +201,17 @@ adb reboot bootloader && fastboot getvar all
   in through the boot ROM, in FDL2's place, with the screen black.
 - First signs of life without a serial adapter (its UART is probably
   1.8 V; a 3.3 V adapter can damage the SoC): a breadcrumb log at a fixed
-  RAM address read back with spd_dump's `read_mem` after a reset —
-  first check that RAM survives a reset and FDL1's DDR init, without
-  beeros — and the vibrator as a status signal. Never write PMIC
-  regulator voltages.
+  RAM address read back after a reset, and the vibrator as a status
+  signal. Never write PMIC regulator voltages.
+- **Nothing reads memory back** (2026-10-30): `read_mem`
+  (`BSL_CMD_READ_FLASH` with an address) gets no answer from FDL2, from
+  FDL1, or from the boot ROM itself (after a clean `SPRD3` handshake and
+  `CONNECT`; spd_dump only handshakes inside `fdl`, so the local copy has
+  a `brom` command for that). FDL1 does load data anywhere in RAM
+  (`write_data`, every block ACKed). So a RAM log needs our own code
+  answering on USB; until then: serial (FDL1 already prints `DDR init
+  begin...` on the UART, a check for the right pads) or the vibrator.
+  `reset` from FDL2 went on to Android with volume up held.
 - Still to read from Android without root: `ls /sys/bus/platform/devices`
   (base addresses), `ls -l /dev/block/platform/*/by-name` (partitions),
   `/sys/firmware/devicetree/base/model`.

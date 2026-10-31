@@ -86,7 +86,12 @@ file system types are pluggable (`register-type!`). Next:
 
 Not started. Notes, checklist and candidate devices: `docs/phone.md`
 (Turbo-X e3 in hand: Spreadtrum SC7731C, 4× Cortex-A7). QEMU first:
-`platform/virt-armv7`.
+`platform/virt-armv7`. Parked; the Raspberry Pi comes first.
+
+### beeros on a Raspberry Pi
+
+Plan only, no board yet: `docs/raspi.md` (Pi Zero 2 W in 32-bit mode,
+QEMU `raspi2b` first). A dedicated board — never rascam or rasdev.
 
 ## beermacs
 

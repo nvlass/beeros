@@ -32,6 +32,7 @@
 
 #include "mem_natives.h"
 #include "blk_natives.h"
+#include "net_natives.h"
 #include "blob_loader.h"
 #include "beer_libs.h"
 #include "console.h"
@@ -431,6 +432,7 @@ void beeros_main(void) {
 
     blk_register_natives();
     blk_load_library();
+    net_register_natives();
     beer_load_libraries();
 
 #ifdef BEEROS_GFX

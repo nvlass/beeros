@@ -1,0 +1,67 @@
+;; Costs of a beerlang TCP/IP stack's hot paths (docs/network.md "Measurements").
+;; Host: beerlang scripts/net-bench.beer. beeros: feed it line by line through
+;; scripts/qemu-drive.py ("r " + line) with the line editor off
+;; ((in-ns 'beer.lineedit) (def enabled? false) (in-ns 'user)); lines stay
+;; short because long pasted lines overrun the UART ring.
+(defn bench [name n f]
+  (f 2)
+  (let [run (fn [] (let [t0 (nano-time)] (f n) (quot (- (nano-time) t0) n)))
+        a (run) b (run) c (run)]
+    (println "BENCH" name (min a b c) "ns/op")))
+(def u8 beer.bytes/u8)
+(def u16be beer.bytes/u16be)
+(def u32be beer.bytes/u32be)
+(def pkt (beer.bytes/alloc 1514))
+(def dst (beer.bytes/alloc 1514))
+(loop [i 0]
+  (when (< i 1514) (beer.bytes/u8! pkt i (bit-and (* i 7) 255)) (recur (+ i 1))))
+(defn fold [s]
+  (if (> s 65535) (fold (+ (bit-and s 65535) (bit-shift-right s 16))) (bit-xor s 65535)))
+(defn csum16 [b off len]
+  (let [end (+ off len)]
+    (loop [i off acc 0] (if (< i end) (recur (+ i 2) (+ acc (u16be b i))) (fold acc)))))
+(defn csum32 [b off len]
+  (let [end (+ off len)]
+    (loop [i off acc 0]
+      (if (< i end)
+        (recur (+ i 4) (+ acc (u32be b i)))
+        (fold (+ (bit-and acc 65535) (bit-shift-right acc 16)))))))
+(defn parse-map [b]
+  {:eth-type (u16be b 12) :ver-ihl (u8 b 14) :tos (u8 b 15) :ip-len (u16be b 16)
+   :id (u16be b 18) :frag (u16be b 20) :ttl (u8 b 22) :proto (u8 b 23)
+   :ip-csum (u16be b 24) :src (u32be b 26) :dst (u32be b 30) :sport (u16be b 34)
+   :dport (u16be b 36) :seq (u32be b 38) :ack (u32be b 42) :flags (u16be b 46)
+   :win (u16be b 48) :tcp-csum (u16be b 50) :urg (u16be b 52)})
+(defn parse-sum [b]
+  (+ (u16be b 12) (u8 b 14) (u8 b 15) (u16be b 16) (u16be b 18) (u16be b 20)
+     (u8 b 22) (u8 b 23) (u16be b 24) (u32be b 26) (u32be b 30) (u16be b 34)
+     (u16be b 36) (u32be b 38) (u32be b 42) (u16be b 46) (u16be b 48)
+     (u16be b 50) (u16be b 52)))
+(defn build-hdr [b h]
+  (beer.bytes/u16be! b 12 2048) (beer.bytes/u8! b 14 69) (beer.bytes/u8! b 15 0)
+  (beer.bytes/u16be! b 16 1500) (beer.bytes/u16be! b 18 (:id h))
+  (beer.bytes/u16be! b 20 16384) (beer.bytes/u8! b 22 64) (beer.bytes/u8! b 23 6)
+  (beer.bytes/u16be! b 24 0) (beer.bytes/u32be! b 26 (:src h))
+  (beer.bytes/u32be! b 30 (:dst h)) (beer.bytes/u16be! b 34 (:sport h))
+  (beer.bytes/u16be! b 36 (:dport h)) (beer.bytes/u32be! b 38 (:seq h))
+  (beer.bytes/u32be! b 42 (:ack h)) (beer.bytes/u16be! b 46 20496)
+  (beer.bytes/u16be! b 48 65535) (beer.bytes/u16be! b 50 0) (beer.bytes/u16be! b 52 0))
+(def h (parse-map pkt))
+(def nchk (when (find-ns 'beer.net.native) (eval 'beer.net.native/checksum)))
+(println "CHECK" (csum16 pkt 14 1500) (csum32 pkt 14 1500) (when nchk (nchk pkt 14 1500)))
+(defmacro times [& body]
+  (list 'fn '[n] (list 'loop '[i 0] (list 'when '(< i n) (cons 'do body) '(recur (+ i 1))))))
+(bench "empty-loop" 100000 (times))
+(bench "native-call u16be" 50000 (times (u16be pkt 12)))
+(bench "csum16 1500B (pure)" 100 (times (csum16 pkt 14 1500)))
+(bench "csum32 1500B (pure)" 100 (times (csum32 pkt 14 1500)))
+(bench "csum32 20B ip hdr (pure)" 10000 (times (csum32 pkt 14 20)))
+(when nchk (bench "csum 1500B (native)" 5000 (times (nchk pkt 14 1500))))
+(when nchk (bench "csum 20B ip hdr (native)" 20000 (times (nchk pkt 14 20))))
+(bench "parse 19 fields -> map" 5000 (times (parse-map pkt)))
+(bench "parse 19 fields, no alloc" 5000 (times (parse-sum pkt)))
+(bench "build 19-field header" 5000 (times (build-hdr dst h)))
+(bench "copy! 1460B payload" 20000 (times (beer.bytes/copy! dst 54 pkt 54 1460)))
+(bench "slice 1460B (alloc)" 20000 (times (beer.bytes/slice pkt 54 1460)))
+(bench "chan put+take" 20000 (let [ch (chan 1)] (times (>! ch 1) (<! ch))))
+(bench "assoc tcb state" 20000 (times (assoc h :seq 1)))

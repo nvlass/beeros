@@ -49,6 +49,16 @@ with keys up/down, buttons, pointer, wheel, close; `:fullscreen`),
 - Speed: `show!` copies the whole canvas each frame (fine at 320x200);
   dirty rectangles if needed.
 
+### Line editor: incremental redraw
+
+Every key redraws the whole line (docs/console.md), so typing gets
+slower as a line grows, and a long line pasted over serial drops
+characters: the redraws fall behind and the 256-byte UART ring
+(`kernel/console.c`) fills. Same fix as `beer.help`'s `render!` (writes
+only the rows that changed): echo a character typed at the end of the
+line, redraw only from the first changed column otherwise. Until then
+`scripts/qemu-drive.py` scripts keep lines short.
+
 ### WM and widgets
 
 The contract a WM keeps is in docs/console.md "Writing another WM".

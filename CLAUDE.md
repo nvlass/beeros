@@ -43,6 +43,7 @@ beeros/
 │   ├── blob_loader.h / .c    ← shared read→compile→run loader for embedded .beer libs
 │   ├── virtio_blk.h / .c     ← C virtio-blk driver (virtio-mmio, modern transport)
 │   ├── blk_natives.h / .c    ← beer.blk.native namespace + lib/blk.beer loader
+│   ├── net_natives.h / .c    ← beer.net.native: checksum (docs/network.md)
 │   ├── beer_libs.h / .c      ← loads the pure-beerlang libs (BEER_LIBS in the Makefile)
 │   ├── console.h / .c        ← UART receive ring, interrupt keys, beer.tty natives
 │   └── repl_uart.c            ← REPL entry; boots core.beer, mem, blk, then optional gfx
@@ -67,6 +68,7 @@ beeros/
 ├── packages/<name>/   ← packages (beer.edn, src/, assets/) → /pkg/<name>.tar:
 │                         hello (sample), beermacs (editor, docs/beermacs.md), bounce (canvas demo)
 ├── scripts/qemu-drive.py ← scripted REPL + monitor/QMP input for QEMU tests
+├── scripts/net-bench.beer ← network stack hot-path costs, host and QEMU
 └── Makefile
 ```
 

@@ -69,6 +69,7 @@ KERNEL_SRCS = \
 	kernel/mem_natives.c \
 	kernel/virtio_blk.c \
 	kernel/blk_natives.c \
+	kernel/net_natives.c \
 	kernel/beer_libs.c \
 	kernel/console.c
 

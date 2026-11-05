@@ -1,0 +1,43 @@
+;; beer.net.checksum — the Internet checksum (RFC 1071), pure or native
+;;
+;; checksum-pure is the reference: add the data as 16-bit big-endian words,
+;; fold the carries back in, complement. beer.net.native/checksum
+;; (kernel/net_natives.c) does the same in C, ~270x faster per full frame
+;; (docs/network.md "Measurements"), so it's used when the board has it.
+;; (use-native! false) switches to the pure one, e.g. to step through it.
+;; A result of 0 over data that includes its checksum field means valid.
+
+(ns beer.net.checksum)
+
+(defn fold [s]
+  (if (> s 0xFFFF)
+    (fold (+ (bit-and s 0xFFFF) (bit-shift-right s 16)))
+    (bit-xor s 0xFFFF)))
+
+(defn checksum-pure
+  "Checksum of len bytes of buf from off; init is a partial sum added in
+  (the TCP/UDP pseudo-header)."
+  ([buf off len] (checksum-pure buf off len 0))
+  ([buf off len init]
+   (let [end  (+ off len)
+         even (- end (rem len 2))]
+     (loop [i off acc init]
+       (if (< i even)
+         (recur (+ i 2) (+ acc (beer.bytes/u16be buf i)))
+         (fold (if (< even end) (+ acc (* 256 (beer.bytes/u8 buf even))) acc)))))))
+
+(beer.reload/defonce native? (atom (not (nil? (find-ns 'beer.net.native)))))
+
+(defn use-native!
+  "Use the C checksum (true) or checksum-pure (false); /etc/beeros.edn
+  :net {:native ...} sets it at boot."
+  [on?]
+  (reset! native? (and on? (not (nil? (find-ns 'beer.net.native))))))
+
+(defn checksum
+  "Checksum of len bytes of buf from off (plus the partial sum init)."
+  ([buf off len] (checksum buf off len 0))
+  ([buf off len init]
+   (if @native?
+     (beer.net.native/checksum buf off len init)
+     (checksum-pure buf off len init))))

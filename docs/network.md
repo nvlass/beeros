@@ -3,8 +3,9 @@
 Status: frame interface and virtio-net driver done (`lib/net.beer`,
 `lib/virtio_net.beer`; ARP and ping to QEMU's slirp gateway work on
 virt-riscv and virt-armv7); one native (`beer.net.native/checksum`);
-measurements of a beerlang stack's hot paths. Stack: receiver tasks and
-ARP (`lib/arp.beer`); IPv4 next.
+measurements of a beerlang stack's hot paths. Stack: receiver tasks,
+ARP, IPv4 and ICMP echo (`lib/arp.beer`, `ipv4.beer`, `icmp.beer`,
+`checksum.beer`); UDP next.
 
 Two interfaces, because network hardware comes in two shapes: devices that
 run TCP/IP themselves (you ask them for connections) and devices that move
@@ -101,8 +102,9 @@ network: guest 10.0.2.15, gateway 10.0.2.2, DNS 10.0.2.3.
 - **Addresses**: `(configure! "eth0" {:ip "10.0.2.15" :prefix 24
   :gateway "10.0.2.2"})`, stored as integers (`ip`, `ip->string`,
   `netmask`, `on-link?`). At boot `/etc/init.beer` applies `:net` from
-  `/etc/beeros.edn` (QEMU's user network there) to the interfaces that
-  exist and calls `start!`. DHCP later.
+  `/etc/beeros.edn` (`{:native true :interfaces {"eth0" {...}}}`, QEMU's
+  user network there) to the interfaces that exist and calls `start!`.
+  DHCP later.
 - **Receivers**: `start!` spawns one task per interface (a generation
   counter stops the old ones, as in beer.virtio-input). It takes a frame
   into its own buffer, drops it unless it's addressed to the interface's
@@ -129,6 +131,51 @@ the address is off-link).
 answered (then 10 forwarded UDP datagrams arrive), the gateway resolved
 in ~2 ms, an absent host gives nil after 3 s, a cached lookup ~200 µs
 (most of it parsing the address string; pass integers on hot paths).
+
+### IPv4 and ICMP
+
+`beer.ipv4` (`lib/ipv4.beer`), the handler for 0x0800. A packet stays in
+the frame buffer: its header starts at `beer.net/eth-hdr` and accessors
+read it in place (`src`, `dst`, `proto`, `payload-off`, `payload-len`,
+...), so nothing is parsed into a map (the measurements' 3.3x).
+
+- Input drops, and counts in `beer.net/stats`, malformed headers, bad
+  header checksums, packets for other addresses (ours, 255.255.255.255
+  and the subnet broadcast are accepted) and fragments (no reassembly);
+  the rest goes to the handler for its protocol (`handle!`, `(f dev
+  buf)`), else `:ip-unknown-proto`.
+- `(send! dst proto buf len)`: the payload is already at `data-off`
+  (34) in buf; `route` picks the interface whose subnet holds dst, else
+  the first with a gateway, and the next hop is resolved with
+  `beer.arp/resolve` (waits, yielding; throws "host unreachable"). DF is
+  set and nothing is fragmented: payloads over MTU-20 throw.
+- `(reply! dev buf out proto len)` answers from a handler through the
+  incoming frame's source MAC. Handlers run in the receiver task, which
+  is also what delivers ARP replies, so they must not wait on
+  `resolve`.
+- `pseudo-sum` is the TCP/UDP pseudo-header, for `checksum`'s init.
+
+`beer.icmp` (`lib/icmp.beer`) answers echo requests and offers `(ping
+"10.0.2.2" n)` (prints, returns round trips in µs, nil when lost);
+other ICMP types are counted and dropped.
+
+`scripts/net-ip.beer`, same on both boards:
+
+| | virt-riscv | virt-armv7 |
+|---|---|---|
+| ping 10.0.2.2 (gateway) | ~1.0 ms | ~1.1 ms |
+| ping 8.8.8.8 (off-link, via slirp to the Internet) | 20-30 ms | 20-28 ms |
+| ping 10.0.2.2, pure checksum | ~1.2 ms | ~1.3 ms |
+| ping 10.0.2.99 (absent) | "host unreachable" after 3 s | same |
+| echo request on a fake interface | answered, checksums valid | same |
+| bad header checksum | counted, dropped | same |
+
+The first ping of a run takes 6-7 ms (ARP plus first-call costs). Raw
+frames did a round trip in ~430 µs (`scripts/net-smoke.beer`), so the
+stack adds ~0.6 ms per ping in QEMU, both ways through route, header
+writing, the receiver's dispatch and its stats. That's the next place
+to look when throughput matters; small packets are bound by per-packet
+work, as measured.
 
 ### TCP/IP stack
 
@@ -192,14 +239,15 @@ source as the reference (and what the docs show):
 ```clojure
 ;; beer.net.checksum
 (defn checksum-pure [buf off len] ...)
-(beer.reload/defonce native? (atom (some? (find-ns 'beer.net.native))))
-(defn checksum [buf off len]
-  (if @native? (beer.net.native/checksum buf off len) (checksum-pure buf off len)))
+(beer.reload/defonce native? (atom (not (nil? (find-ns 'beer.net.native)))))
+(defn checksum [buf off len init]
+  (if @native? (beer.net.native/checksum buf off len init) (checksum-pure buf off len init)))
 (defn use-native! [on?] (reset! native? on?))
 ```
 
-- `:net {:native true}` in `/etc/beeros.edn` (the default),
-  `(beer.net.checksum/use-native! false)` at the REPL — like
+- Done (`lib/checksum.beer`). `:net {:native true}` in
+  `/etc/beeros.edn` (the default), `(beer.net.checksum/use-native! false)`
+  at the REPL — like
   `beer.blk/use-native-driver!`. Unlike virtio-blk, where the beerlang
   driver is the boot default because DMA dominates, here the native is
   10x the throughput, so it's on unless switched off.

@@ -1,0 +1,39 @@
+;; Test for beer.ipv4 and beer.icmp, set up as scripts/net-arp.beer (no disk,
+;; -netdev user,id=net0,hostfwd=udp:127.0.0.1:5555-:5555). Send a few UDP
+;; datagrams to 127.0.0.1:5555 from the host before STATS: they count as
+;; :ip-unknown-proto (no UDP yet). The echo and bad-checksum tests run on a
+;; fake interface, test0, whose send-frame! just captures the frame.
+(beer.net/up! "eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2"})
+(def cb (beer.bytes/alloc 1501))
+(doseq [i (range 1501)] (beer.bytes/u8! cb i (bit-and (* i 13) 255)))
+(defn agree? [off len init]
+  (= (beer.net.native/checksum cb off len init) (beer.net.checksum/checksum-pure cb off len init)))
+(println "CSUM" (agree? 0 1501 0) (agree? 3 100 12345) (agree? 1 1 0) (agree? 0 0 7))
+(println "PING-GW" (beer.icmp/ping "10.0.2.2" 4))
+(println "PING-OFFLINK" (beer.icmp/ping "8.8.8.8" 2))
+(println "PING-ABSENT" (try (beer.icmp/ping "10.0.2.99" 1) (catch e (:message e))))
+(beer.net.checksum/use-native! false)
+(println "PING-PURE" @beer.net.checksum/native? (beer.icmp/ping "10.0.2.2" 2))
+(beer.net.checksum/use-native! true)
+(def captured (atom nil))
+(beer.net/register-device!
+  {:name "test0" :mac [2 0 0 0 0 1] :mtu 1500 :recv-frame! (fn [b o] nil)
+   :send-frame! (fn [b o l] (reset! captured (beer.bytes/slice b o l)))})
+(beer.net/configure! "test0" {:ip "192.168.7.1" :prefix 24})
+(def req (beer.bytes/alloc 1514))
+(beer.net/put-mac! req 0 [2 0 0 0 0 1])
+(beer.net/put-mac! req 6 [2 0 0 0 0 2])
+(beer.bytes/u16be! req 12 2048)
+(beer.bytes/u8! req 34 8) (beer.bytes/u16be! req 38 7) (beer.bytes/u16be! req 40 9)
+(beer.bytes/u32be! req 42 1633837924)
+(beer.bytes/u16be! req 36 (beer.net.checksum/checksum req 34 12))
+(beer.ipv4/write-header! req (beer.net/ip "192.168.7.2") (beer.net/ip "192.168.7.1") 1 12)
+(beer.net/dispatch! (beer.net/device "test0") req 46)
+(let [c @captured]
+  (println "ECHO" (beer.net/get-mac c 0) (beer.net/ip->string (beer.ipv4/dst c))
+           "type" (beer.bytes/u8 c 34) "ipsum" (beer.net.checksum/checksum c 14 20)
+           "icmpsum" (beer.net.checksum/checksum c 34 12) "seq" (beer.bytes/u16be c 40)))
+(beer.bytes/u8! req 22 63)
+(beer.net/dispatch! (beer.net/device "test0") req 46)
+(println "TEST0" (beer.net/stats "test0"))
+(println "STATS" (beer.net/stats "eth0"))

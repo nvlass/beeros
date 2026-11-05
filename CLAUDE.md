@@ -61,6 +61,9 @@ beeros/
 │   ├── net.beer       ← beer.net: interfaces, addresses, receiver tasks, EtherType handlers
 │   ├── virtio_net.beer ← beer.virtio-net: virtio-net driver, eth0...
 │   ├── arp.beer       ← beer.arp: ARP cache, replies, resolve
+│   ├── checksum.beer  ← beer.net.checksum: Internet checksum, pure or native
+│   ├── ipv4.beer      ← beer.ipv4: input checks, route, send!, reply!
+│   ├── icmp.beer      ← beer.icmp: echo replies, ping
 │   ├── tty.beer       ← beer.tty: ttys (keystroke source + ANSI sink); serial tty
 │   ├── lineedit.beer  ← beer.lineedit: REPL line editor (history, completion)
 │   └── gfx.beer       ← beerlang drawing library
@@ -74,6 +77,7 @@ beeros/
 ├── scripts/net-bench.beer ← network stack hot-path costs, host and QEMU
 ├── scripts/net-smoke.beer ← raw-frame ARP + ping over virtio-net (make run NET=1)
 ├── scripts/net-arp.beer ← receivers + beer.arp against slirp
+├── scripts/net-ip.beer ← IPv4/ICMP: pings, a fake interface for echo replies
 └── Makefile
 ```
 
@@ -285,9 +289,12 @@ registers each virtio-net device at boot, polled, no offloads. `make run
 NET=1` attaches one on QEMU's user network (gateway 10.0.2.2).
 `beer.net` also keeps addresses (`configure!`, from `:net` in
 `/etc/beeros.edn` at boot), one receiver task per interface (`start!`)
-and handlers by EtherType (`handle!`); `beer.arp` is the first
-(`resolve`). `beer.net.native/checksum` (`kernel/net_natives.c`) is the
-stack's one native. IPv4/ICMP/UDP next.
+and handlers by EtherType (`handle!`); `beer.arp` (`resolve`) and
+`beer.ipv4` (packets read in place, `send!`, `reply!`, handlers by
+protocol) on it, `beer.icmp` (`ping`) on that. `beer.net.checksum` uses
+`beer.net.native/checksum` (`kernel/net_natives.c`, the stack's one
+native) unless `:net {:native false}`. Handlers run in the receiver task:
+never `beer.arp/resolve` there. UDP next.
 
 ## Console (`beer.tty`, `beer.lineedit`)
 

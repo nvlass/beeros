@@ -1,0 +1,81 @@
+;; beer.icmp — ICMP echo (RFC 792): answer pings, and ping
+;;
+;; Other ICMP messages (unreachable, time exceeded) are counted and dropped.
+
+(ns beer.icmp)
+
+(def echo-reply   0)
+(def echo-request 8)
+(def hdr          8)        ; type, code, checksum, id, seq
+(def ping-id      0xBEE5)
+(def ping-data    56)       ; payload bytes, as ping(8)
+(def wait-ns      1000000000)
+
+(beer.reload/defonce seq-no  (atom 0))
+(beer.reload/defonce replies (atom {}))   ; seq -> nano-time the reply arrived
+
+(defn input!
+  "beer.ipv4 handler for protocol 1."
+  [dev buf]
+  (let [off (beer.ipv4/payload-off buf)
+        len (beer.ipv4/payload-len buf)
+        nm  (:name dev)]
+    (cond
+      (or (< len hdr) (not= 0 (beer.net.checksum/checksum buf off len)))
+      (beer.net/count! nm :icmp-bad)
+      (= (beer.bytes/u8 buf off) echo-request)
+      (let [out (beer.bytes/alloc beer.net/frame-max)
+            o   beer.ipv4/data-off]
+        (beer.bytes/copy! out o buf off len)
+        (beer.bytes/u8! out o echo-reply)
+        (beer.bytes/u16be! out (+ o 2) 0)
+        (beer.bytes/u16be! out (+ o 2) (beer.net.checksum/checksum out o len))
+        (beer.net/count! nm :icmp-echoed)
+        (beer.ipv4/reply! dev buf out beer.ipv4/proto-icmp len))
+      (and (= (beer.bytes/u8 buf off) echo-reply)
+           (= (beer.bytes/u16be buf (+ off 4)) ping-id))
+      (swap! replies assoc (beer.bytes/u16be buf (+ off 6)) (nano-time))
+      :else
+      (beer.net/count! nm :icmp-other))))
+
+(defn echo!
+  "Send one echo request to dst; the round trip in microseconds, or nil
+  if no reply came within wait-ns."
+  [dst]
+  (let [b   (beer.bytes/alloc beer.net/frame-max)
+        o   beer.ipv4/data-off
+        sq  (swap! seq-no (fn [s] (bit-and (inc s) 0xFFFF)))
+        len (+ hdr ping-data)]
+    (beer.bytes/u8! b o echo-request)
+    (beer.bytes/u8! b (+ o 1) 0)
+    (beer.bytes/u16be! b (+ o 2) 0)
+    (beer.bytes/u16be! b (+ o 4) ping-id)
+    (beer.bytes/u16be! b (+ o 6) sq)
+    (doseq [i (range ping-data)] (beer.bytes/u8! b (+ o hdr i) (bit-and i 255)))
+    (beer.bytes/u16be! b (+ o 2) (beer.net.checksum/checksum b o len))
+    (swap! replies dissoc sq)
+    (let [t0 (nano-time)
+          deadline (+ t0 wait-ns)]
+      (beer.ipv4/send! dst beer.ipv4/proto-icmp b len)
+      (loop []
+        (let [t (get @replies sq)]
+          (cond t (do (swap! replies dissoc sq) (quot (- t t0) 1000))
+                (> (nano-time) deadline) nil
+                :else (do (yield) (recur))))))))
+
+(defn ping
+  "Ping host n times (default 4), printing each reply; returns the round
+  trips in microseconds (nil for lost ones)."
+  ([host] (ping host 4))
+  ([host n]
+   (let [dst (beer.net/ip host)]
+     (vec (map (fn [i]
+                 (let [us (echo! dst)]
+                   (println (if us
+                              (str (+ hdr ping-data) " bytes from " (beer.net/ip->string dst)
+                                   ": seq=" (inc i) " time=" (/ us 1000.0) " ms")
+                              (str "no reply from " (beer.net/ip->string dst) ": seq=" (inc i))))
+                   us))
+               (range n))))))
+
+(beer.ipv4/handle! beer.ipv4/proto-icmp input!)

@@ -1,0 +1,141 @@
+;; beer.ipv4 — IPv4 (RFC 791) over beer.net
+;;
+;; Input: check the header, keep packets for our addresses (or broadcast),
+;; hand them to the handler for their protocol. Output: pick the interface
+;; and next hop (route), resolve it with beer.arp, write the header.
+;; No fragmentation: fragments are dropped, and we send with DF set.
+;;
+;; Packets stay in the frame buffer: the IP header starts at
+;; beer.net/eth-hdr, and the accessors below read it in place. Senders put
+;; their payload at data-off and call send!.
+
+(ns beer.ipv4)
+
+(def proto-icmp 1)
+(def proto-tcp  6)
+(def proto-udp  17)
+
+(def h        beer.net/eth-hdr)    ; where the IP header starts in a frame
+(def hdr-min  20)
+(def data-off (+ h hdr-min))       ; where senders put their payload
+(def ttl-out  64)
+(def f-df     0x4000)
+(def f-mf     0x2000)
+(def frag-mask 0x1FFF)
+(def broadcast-ip 0xFFFFFFFF)
+
+;; ── header, in place ──────────────────────────────────────────────────────
+
+(defn version   [b] (bit-shift-right (beer.bytes/u8 b h) 4))
+(defn hdr-len   [b] (* 4 (bit-and (beer.bytes/u8 b h) 15)))
+(defn total-len [b] (beer.bytes/u16be b (+ h 2)))
+(defn frag      [b] (beer.bytes/u16be b (+ h 6)))
+(defn ttl       [b] (beer.bytes/u8 b (+ h 8)))
+(defn proto     [b] (beer.bytes/u8 b (+ h 9)))
+(defn src       [b] (beer.bytes/u32be b (+ h 12)))
+(defn dst       [b] (beer.bytes/u32be b (+ h 16)))
+(defn payload-off [b] (+ h (hdr-len b)))
+(defn payload-len [b] (- (total-len b) (hdr-len b)))
+
+(beer.reload/defonce next-id (atom 0))
+
+(defn write-header!
+  "A 20-byte header at h for len bytes of payload, checksum included."
+  [b src dst proto len]
+  (beer.bytes/u8! b h 0x45)                      ; version 4, 5 words
+  (beer.bytes/u8! b (+ h 1) 0)
+  (beer.bytes/u16be! b (+ h 2) (+ hdr-min len))
+  (beer.bytes/u16be! b (+ h 4) (swap! next-id (fn [i] (bit-and (inc i) 0xFFFF))))
+  (beer.bytes/u16be! b (+ h 6) f-df)
+  (beer.bytes/u8! b (+ h 8) ttl-out)
+  (beer.bytes/u8! b (+ h 9) proto)
+  (beer.bytes/u16be! b (+ h 10) 0)
+  (beer.bytes/u32be! b (+ h 12) src)
+  (beer.bytes/u32be! b (+ h 16) dst)
+  (beer.bytes/u16be! b (+ h 10) (beer.net.checksum/checksum b h hdr-min)))
+
+(defn pseudo-sum
+  "Partial checksum of the TCP/UDP pseudo-header, for checksum's init."
+  [src dst proto len]
+  (+ (bit-shift-right src 16) (bit-and src 0xFFFF)
+     (bit-shift-right dst 16) (bit-and dst 0xFFFF)
+     proto len))
+
+;; ── input ─────────────────────────────────────────────────────────────────
+
+(beer.reload/defonce handlers (atom {}))   ; protocol -> (fn [dev buf])
+
+(defn handle!
+  "Call (f dev buf) for every packet of protocol; read it with the
+  accessors (payload-off, payload-len, src, ...). Runs in the receiver
+  task: don't wait on anything it would deliver (beer.arp/resolve of a
+  new address), and copy out what you keep."
+  [protocol f]
+  (swap! handlers assoc protocol f)
+  protocol)
+
+(defn for-us? [name ip]
+  (let [a (beer.net/addr name)]
+    (and a (or (= ip (:ip a))
+               (= ip broadcast-ip)
+               (= ip (bit-or (:ip a) (bit-xor (beer.net/netmask (:prefix a)) 0xFFFFFFFF)))))))
+
+(defn input!
+  "beer.net handler for EtherType 0x0800."
+  [dev buf n]
+  (let [nm (:name dev)]
+    (cond
+      (or (< n (+ h hdr-min)) (not= (version buf) 4) (< (hdr-len buf) hdr-min)
+          (> (+ h (total-len buf)) n) (< (total-len buf) (hdr-len buf)))
+      (beer.net/count! nm :ip-malformed)
+      (not= 0 (beer.net.checksum/checksum buf h (hdr-len buf)))
+      (beer.net/count! nm :ip-bad-checksum)
+      (not (for-us? nm (dst buf)))
+      (beer.net/count! nm :ip-not-ours)
+      (or (not= 0 (bit-and (frag buf) f-mf)) (not= 0 (bit-and (frag buf) frag-mask)))
+      (beer.net/count! nm :ip-fragments)
+      :else
+      (let [f (get @handlers (proto buf))]
+        (beer.net/count! nm :ip-in)
+        (if f (f dev buf) (beer.net/count! nm :ip-unknown-proto))))))
+
+;; ── output ────────────────────────────────────────────────────────────────
+
+(defn route
+  "[interface next-hop] for dst: an interface whose subnet holds it, else
+  the first with a gateway. Throws if there's none."
+  [dst]
+  (let [names (keys @beer.net/addrs)
+        local (first (filter (fn [nm] (beer.net/on-link? nm dst)) names))
+        gw    (first (filter (fn [nm] (:gateway (beer.net/addr nm))) names))]
+    (cond (= dst broadcast-ip) [(first names) dst]
+          local [local dst]
+          gw    [gw (:gateway (beer.net/addr gw))]
+          :else (throw (ex-info (str "no route to " (beer.net/ip->string dst)) {:dst dst})))))
+
+(defn transmit! [dev mac dst protocol buf len]
+  (when (> (+ hdr-min len) (:mtu dev))
+    (throw (ex-info "ipv4: payload too big (no fragmentation)" {:len len})))
+  (write-header! buf (:ip (beer.net/addr (:name dev))) dst protocol len)
+  (beer.net/send-frame! dev mac beer.net/eth-ipv4 buf (+ data-off len)))
+
+(defn send!
+  "Send len bytes of payload, already at data-off in buf, to dst (\"10.0.2.2\"
+  or an integer) as protocol. Resolves the next hop, so it may wait
+  (yielding) up to beer.arp's timeout; throws if it can't be reached."
+  [dst protocol buf len]
+  (let [dst       (beer.net/ip dst)
+        [nm hop]  (route dst)
+        dev       (beer.net/device nm)
+        mac       (if (= hop broadcast-ip) beer.net/broadcast (beer.arp/resolve nm hop))]
+    (when (nil? mac)
+      (throw (ex-info (str "host unreachable: " (beer.net/ip->string hop)) {:dst dst :hop hop})))
+    (transmit! dev mac dst protocol buf len)))
+
+(defn reply!
+  "From a handler: send len bytes at data-off in out back to the sender of
+  the packet in buf, through the MAC it came from (no ARP wait)."
+  [dev buf out protocol len]
+  (transmit! dev (beer.net/get-mac buf 6) (src buf) protocol out len))
+
+(beer.net/handle! beer.net/eth-ipv4 input!)

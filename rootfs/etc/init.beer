@@ -18,10 +18,12 @@
   (try (beer.reload/ns! n)
        (catch e (println (str "[beeros] reload " n ": " (if (map? e) (:message e) (pr-str e)))))))
 
-;; Network interfaces: :net {"eth0" {:ip ... :prefix ... :gateway ...}}
-;; gives each present interface its address, then starts the receivers.
+;; Network: :net {:native true :interfaces {"eth0" {:ip ... :prefix ...
+;; :gateway ...}}} gives each present interface its address, then starts
+;; the receivers. :native false uses the pure-beerlang checksum.
 (when (:net config)
-  (doseq [[nm opts] (:net config)]
+  (beer.net.checksum/use-native! (not= false (get-in config [:net :native])))
+  (doseq [[nm opts] (get-in config [:net :interfaces])]
     (when (beer.net/device nm) (beer.net/configure! nm opts)))
   (beer.net/start!))
 

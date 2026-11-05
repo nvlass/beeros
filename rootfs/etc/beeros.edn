@@ -9,6 +9,8 @@
  ;; :scale for new windows), or :term, one full-screen REPL (beer.term;
  ;; :scale :cols :rows :x :y :fg :bg). :wm wins if both are set.
  :console  {:wm {:cols 48 :rows 14 :scale 2}}
- ;; Interface addresses (beer.net/configure!); these are QEMU's user
+ ;; Networking: :native false for the pure-beerlang checksum (slower,
+ ;; readable); interface addresses (beer.net/configure!), here QEMU's user
  ;; network (make run NET=1). Interfaces that aren't there are skipped.
- :net      {"eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2"}}}
+ :net      {:native     true
+            :interfaces {"eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2"}}}}

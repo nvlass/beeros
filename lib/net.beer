@@ -45,11 +45,17 @@
   [mac]
   (reduce (fn [s b] (if (= s "") (hex2 b) (str s ":" (hex2 b)))) "" mac))
 
-(defn put-mac! [buf off mac]
-  (doseq [i (range 6)] (beer.bytes/u8! buf (+ off i) (nth mac i))))
+(defn put-mac! [buf off mac]                 ; unrolled: once or twice a frame
+  (beer.bytes/u8! buf off (nth mac 0))
+  (beer.bytes/u8! buf (+ off 1) (nth mac 1))
+  (beer.bytes/u8! buf (+ off 2) (nth mac 2))
+  (beer.bytes/u8! buf (+ off 3) (nth mac 3))
+  (beer.bytes/u8! buf (+ off 4) (nth mac 4))
+  (beer.bytes/u8! buf (+ off 5) (nth mac 5)))
 
 (defn get-mac [buf off]
-  (vec (map (fn [i] (beer.bytes/u8 buf (+ off i))) (range 6))))
+  [(beer.bytes/u8 buf off) (beer.bytes/u8 buf (+ off 1)) (beer.bytes/u8 buf (+ off 2))
+   (beer.bytes/u8 buf (+ off 3)) (beer.bytes/u8 buf (+ off 4)) (beer.bytes/u8 buf (+ off 5))])
 
 (defn dotted?
   "Is s a dotted-quad address like \"10.0.2.15\"?"

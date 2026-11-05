@@ -1,0 +1,702 @@
+;; beer.tcp — TCP (RFC 9293) over beer.ipv4
+;;
+;;   (def c (beer.tcp/connect "10.0.2.2" 8080))   ; waits for the handshake
+;;   (beer.tcp/send! c "GET / HTTP/1.0\r\n\r\n")  ; waits for buffer space
+;;   (beer.tcp/recv! c)                           ; next ByteBuffer, nil at end
+;;   (beer.tcp/close! c)                          ; FIN after the queued data
+;;   (def l (beer.tcp/listen 7777)) (beer.tcp/accept l)
+;;
+;; A connection is {:key [lport rip rport] :tcb (atom {...}) :lock :rx}:
+;; the TCB holds the state and sequence numbers, :rx a channel of received
+;; data. The receiver task (segments), the caller's task (send!, recv!,
+;; close!) and the timer task (retransmission) all change the TCB, each
+;; under the connection's lock; functions marked "lock held" expect it.
+;; The next hop's MAC is kept in the TCB, so handlers never wait on ARP.
+;;
+;; In: in-order data only (out-of-order segments are dropped and
+;; re-ACKed), ACK for every data segment. Out: retransmission per RFC
+;; 6298, slow start, congestion avoidance and fast retransmit (RFC 5681,
+;; simplified), zero-window probes. No Nagle, delayed ACKs, window
+;; scaling, SACK or timestamps; the MSS option only.
+
+(ns beer.tcp)
+
+(def hdr      20)
+(def f-fin    1)
+(def f-syn    2)
+(def f-rst    4)
+(def f-psh    8)
+(def f-ack    16)
+
+(def mss-default  536)      ; when the peer sends no MSS option
+(def rcv-buf      16384)    ; receive window, bytes
+(def rx-items     64)       ; received chunks queued at most
+(def snd-buf      16384)    ; send buffer (unacked + unsent), bytes
+(def rto-init     1000)     ; ms
+(def rto-min      200)
+(def rto-max      60000)
+(def syn-retries  4)        ; connect gives up after 1+2+4+8+16 s
+(def max-retries  8)
+(def time-wait-ms 10000)    ; 2 MSL, short
+(def tick-ms      50)
+(def backlog      8)
+(def ephemeral    49152)
+
+(beer.reload/defonce conns (atom {}))       ; [lport rip rport] -> conn
+(beer.reload/defonce listeners (atom {}))   ; port -> listener
+(beer.reload/defonce next-ephemeral (atom ephemeral))
+(beer.reload/defonce iss-salt (atom 0))
+
+;; ── sequence numbers (mod 2^32) ───────────────────────────────────────────
+
+(defn s+ [a n] (bit-and (+ a n) 0xFFFFFFFF))
+(defn s- [a b] (bit-and (- a b) 0xFFFFFFFF))     ; distance from b up to a
+(defn s< [a b] (let [d (s- b a)] (and (not= d 0) (< d 0x80000000))))
+(defn s<= [a b] (or (= a b) (s< a b)))
+(defn in-win? [x lo wnd] (< (s- x lo) wnd))
+
+(defn new-iss []
+  (s+ (quot (nano-time) 4000) (* 64007 (swap! iss-salt inc))))
+
+;; ── the lock and the TCB ──────────────────────────────────────────────────
+
+(defn locked
+  "Run (f) holding c's lock; never call it again from inside f."
+  [c f]
+  (let [l (:lock c) me (current-task)]
+    (loop []
+      (when (not (compare-and-set! l nil me))
+        (yield) (recur)))
+    (try (f) (finally (reset! l nil)))))
+
+(defn tcb [c] @(:tcb c))
+(defn upd! [c & kvs] (apply swap! (:tcb c) assoc kvs))   ; not merge: it walks the whole TCB
+(defn ms->ns [ms] (* ms 1000000))
+
+(defn state
+  "c's state: :syn-sent, :syn-received, :established, :fin-wait-1,
+  :fin-wait-2, :close-wait, :closing, :last-ack, :time-wait or :closed."
+  [c]
+  (:state (tcb c)))
+
+(defn count! [c k] (beer.net/count! (:name (:dev (tcb c))) k))
+
+;; ── segments out ──────────────────────────────────────────────────────────
+
+(defn segment!
+  "Send a segment on dev to mac/dst; n bytes of payload already at
+  data-off + hdr (+ 4 with mss-opt, the MSS option of a SYN) in out."
+  [dev mac dst sport dport seq ack flags wnd out n mss-opt]
+  (let [o   beer.ipv4/data-off
+        hl  (if mss-opt (+ hdr 4) hdr)
+        len (+ hl n)
+        src (:ip (beer.net/addr (:name dev)))]
+    (beer.bytes/u16be! out o sport)
+    (beer.bytes/u16be! out (+ o 2) dport)
+    (beer.bytes/u32be! out (+ o 4) seq)
+    (beer.bytes/u32be! out (+ o 8) ack)
+    (beer.bytes/u16be! out (+ o 12) (bit-or (bit-shift-left (quot hl 4) 12) flags))
+    (beer.bytes/u16be! out (+ o 14) wnd)
+    (beer.bytes/u16be! out (+ o 16) 0)
+    (beer.bytes/u16be! out (+ o 18) 0)
+    (when mss-opt
+      (beer.bytes/u8! out (+ o 20) 2)
+      (beer.bytes/u8! out (+ o 21) 4)
+      (beer.bytes/u16be! out (+ o 22) mss-opt))
+    (beer.bytes/u16be! out (+ o 16)
+      (beer.net.checksum/checksum out o len (beer.ipv4/pseudo-sum src dst beer.ipv4/proto-tcp len)))
+    (beer.ipv4/transmit! dev mac dst beer.ipv4/proto-tcp out len)))
+
+(defn our-mss [dev] (- (:mtu dev) beer.ipv4/hdr-min hdr))
+
+(defn rcv-window
+  "The window to advertise: free receive buffer, 0 if :rx is nearly full."
+  [t]
+  (if (>= (:rcv-items t) rx-items) 0 (max 0 (- rcv-buf (:rcv-queued t)))))
+
+(defn emit!
+  "Lock held. Send a segment of c: flags, at seq, with n bytes of the send
+  buffer from seq (SYNs carry no data, but the MSS option)."
+  [c flags seq n]
+  (let [t   (tcb c)
+        out (beer.bytes/alloc beer.net/frame-max)
+        syn (not= 0 (bit-and flags f-syn))
+        w   (rcv-window t)]
+    (when (> n 0)
+      (let [sb   (:sbuf t)
+            size (beer.bytes/capacity sb)
+            at   (mod (+ (:shead t) (s- seq (:snd-una t))) size)
+            k    (min n (- size at))
+            o    (+ beer.ipv4/data-off hdr)]
+        (beer.bytes/copy! out o sb at k)
+        (when (> n k) (beer.bytes/copy! out (+ o k) sb 0 (- n k)))))
+    (upd! c :rcv-adv w)
+    (segment! (:dev t) (:mac t) (:rip t) (:lport t) (:rport t) seq
+              (if (not= 0 (bit-and flags f-ack)) (:rcv-nxt t) 0)
+              flags w out n (when syn (our-mss (:dev t))))))
+
+(defn send-ack! [c] (emit! c f-ack (:snd-nxt (tcb c)) 0))
+
+(defn seg-mac "The MAC segment s (see parse) came from." [s] (beer.net/get-mac (:buf s) 6))
+
+(defn reset-reply!
+  "Answer segment s (see parse) with a RST, as for a port nobody has."
+  [dev s]
+  (let [out (beer.bytes/alloc beer.net/frame-max)]
+    (beer.net/count! (:name dev) :tcp-resets-sent)
+    (if (:ack? s)
+      (segment! dev (seg-mac s) (:src s) (:dport s) (:sport s) (:ack s) 0 f-rst 0 out 0 nil)
+      (segment! dev (seg-mac s) (:src s) (:dport s) (:sport s) 0 (s+ (:seq s) (:slen s))
+                (bit-or f-rst f-ack) 0 out 0 nil))))
+
+(defn arm!
+  "Lock held. Start the retransmission timer unless it's running."
+  [c]
+  (when (nil? (:rto-at (tcb c)))
+    (upd! c :rto-at (+ (nano-time) (ms->ns (:rto (tcb c)))))))
+
+(defn sent!
+  "Lock held. Account for a segment covering seq..seq+len just sent."
+  [c seq len]
+  (let [t   (tcb c)
+        nxt (s+ seq len)]
+    (upd! c :snd-nxt nxt
+             :snd-max (if (s< (:snd-max t) nxt) nxt (:snd-max t)))
+    (when (and (nil? (:timed t)) (= 0 (:retries t)))      ; Karn: time first sends only
+      (upd! c :timed nxt :timed-at (nano-time)))
+    (arm! c)))
+
+(defn emit-syn! [c flags]
+  (let [t (tcb c)]
+    (emit! c flags (:iss t) 0)
+    (sent! c (:iss t) 1)))
+
+(def sending #{:established :close-wait :fin-wait-1 :closing :last-ack})
+
+(defn output!
+  "Lock held. Send what the windows allow, then a FIN if close! asked for
+  one and the data is all out. Returns the number of segments sent."
+  [c]
+  (loop [sent 0]
+    (let [t   (tcb c)
+          una (:snd-una t)
+          nxt (:snd-nxt t)
+          off (s- nxt una)
+          unsent (- (:slen t) off)]
+      (if (or (not (contains? sending (:state t))) (< unsent 0))
+        sent
+        (let [n (min (:mss t) unsent (- (min (:snd-wnd t) (:cwnd t)) off))]
+          (cond
+            (> n 0)
+            (do (emit! c (bit-or f-ack f-psh) nxt n)
+                (sent! c nxt n)
+                (recur (inc sent)))
+            (and (:fin? t) (= unsent 0) (not (:fin-acked? t)))
+            (do (emit! c (bit-or f-fin f-ack) nxt 0)
+                (sent! c nxt 1)
+                (upd! c :fin-seq nxt
+                         :state (get {:established :fin-wait-1 :close-wait :last-ack}
+                                     (:state t) (:state t)))
+                (recur (inc sent)))
+            :else
+            (do (when (and (> unsent 0) (= 0 (:snd-wnd t))) (arm! c))   ; probe later
+                sent)))))))
+
+;; ── connections ───────────────────────────────────────────────────────────
+
+(defn remove!
+  "Lock held. Forget c; its receivers see the end of the data."
+  [c]
+  (swap! conns dissoc (:key c))
+  (upd! c :state :closed :rto-at nil :tw-at nil)
+  (beer.core/close! (:rx c)))
+
+(defn fail!
+  "Lock held. c is over because of reason (:reset, :refused, :timeout)."
+  [c reason]
+  (upd! c :error reason)
+  (remove! c))
+
+(defn time-wait! [c]
+  (upd! c :state :time-wait :rto-at nil :tw-at (+ (nano-time) (ms->ns time-wait-ms))))
+
+(defn port-free? [p]
+  (and (not (contains? @listeners p))
+       (not (some (fn [k] (= (first k) p)) (keys @conns)))))
+
+(defn free-port []
+  (loop [n 0]
+    (let [p (swap! next-ephemeral (fn [p] (if (>= p 65535) ephemeral (inc p))))]
+      (cond (port-free? p) p
+            (> n 16384) (throw (ex-info "tcp: no free port" {}))
+            :else (recur (inc n))))))
+
+(defn new-conn
+  "A connection in state st, not yet in conns."
+  [st dev mac lport rip rport]
+  (let [iss (new-iss)]
+    {:key  [lport rip rport]
+     :lock (atom nil)
+     :rx   (chan rx-items)
+     :tcb  (atom {:state st :dev dev :mac mac :lport lport :rip rip :rport rport
+                  :iss iss :snd-una iss :snd-nxt iss :snd-max iss :snd-wnd 0
+                  :snd-wl1 0 :snd-wl2 0 :mss mss-default
+                  :sbuf (beer.bytes/alloc snd-buf) :shead 0 :slen 0
+                  :fin? false :fin-seq nil :fin-acked? false
+                  :irs 0 :rcv-nxt 0 :rcv-queued 0 :rcv-items 0 :rcv-adv 0
+                  :rto rto-init :srtt nil :rttvar nil :rto-at nil :retries 0
+                  :timed nil :timed-at nil :cwnd 0 :ssthresh 65535 :dupacks 0
+                  :listener nil :error nil :tw-at nil})}))
+
+(defn init-cwnd [mss] (min (* 4 mss) (max (* 2 mss) 4380)))   ; RFC 5681
+
+;; ── segments in ───────────────────────────────────────────────────────────
+
+(defn parse
+  "The fields of the TCP segment at off in buf (len bytes) as a map."
+  [buf off len]
+  (let [doff  (* 4 (bit-shift-right (beer.bytes/u8 buf (+ off 12)) 4))
+        flags (bit-and (beer.bytes/u8 buf (+ off 13)) 63)
+        dlen  (- len doff)
+        mss   (loop [o (+ off hdr)]                    ; the options: MSS only
+                (when (< o (+ off doff))
+                  (let [kind (beer.bytes/u8 buf o)]
+                    (cond (= kind 0) nil
+                          (= kind 1) (recur (inc o))
+                          (and (= kind 2) (<= (+ o 4) (+ off doff))) (beer.bytes/u16be buf (+ o 2))
+                          :else (let [l (beer.bytes/u8 buf (inc o))]
+                                  (when (>= l 2) (recur (+ o l))))))))]
+    {:sport (beer.bytes/u16be buf off)
+     :dport (beer.bytes/u16be buf (+ off 2))
+     :seq   (beer.bytes/u32be buf (+ off 4))
+     :ack   (beer.bytes/u32be buf (+ off 8))
+     :flags flags
+     :ack?  (not= 0 (bit-and flags f-ack))
+     :syn?  (not= 0 (bit-and flags f-syn))
+     :fin?  (not= 0 (bit-and flags f-fin))
+     :rst?  (not= 0 (bit-and flags f-rst))
+     :wnd   (beer.bytes/u16be buf (+ off 14))
+     :mss   mss
+     :buf   buf
+     :doff  (+ off doff)
+     :dlen  dlen
+     :slen  (+ dlen (if (not= 0 (bit-and flags f-syn)) 1 0) (if (not= 0 (bit-and flags f-fin)) 1 0))
+     :src   (beer.ipv4/src buf)}))
+
+(defn rtt! [c ms]
+  (let [t (tcb c)
+        [srtt var] (if (nil? (:srtt t))
+                     [ms (quot ms 2)]
+                     [(quot (+ (* 7 (:srtt t)) ms) 8)
+                      (quot (+ (* 3 (:rttvar t)) (abs (- (:srtt t) ms))) 4)])]
+    (upd! c :srtt srtt :rttvar var
+             :rto (min rto-max (max rto-min (+ srtt (max tick-ms (* 4 var))))))))
+
+(defn acked!
+  "Lock held. ack moves snd-una forward: drop the acknowledged data, time
+  the round trip, open cwnd, see whether the FIN is acknowledged."
+  [c ack]
+  (let [t    (tcb c)
+        una  (:snd-una t)
+        n    (s- ack una)
+        syn  (if (= una (:iss t)) 1 0)
+        fin  (if (and (:fin-seq t) (= ack (s+ (:fin-seq t) 1))) 1 0)
+        data (min (:slen t) (- n syn fin))
+        mss  (:mss t)
+        now  (nano-time)]
+    (when (and (:timed t) (s<= (:timed t) ack))
+      (rtt! c (quot (- now (:timed-at t)) 1000000))
+      (upd! c :timed nil))
+    (let [t (tcb c)]
+      (upd! c :snd-una ack
+               :snd-nxt (if (s< (:snd-nxt t) ack) ack (:snd-nxt t))
+               :shead (mod (+ (:shead t) data) snd-buf)
+               :slen (- (:slen t) data)
+               :retries 0 :dupacks 0
+               :cwnd (if (< (:cwnd t) (:ssthresh t))
+                       (+ (:cwnd t) (min n mss))
+                       (+ (:cwnd t) (max 1 (quot (* mss mss) (:cwnd t)))))
+               :rto-at (if (= ack (:snd-max t)) nil (+ now (ms->ns (:rto t))))))
+    (when (= fin 1)
+      (upd! c :fin-acked? true)
+      (let [st (:state (tcb c))]
+        (cond (= st :fin-wait-1) (upd! c :state :fin-wait-2)
+              (= st :closing)    (time-wait! c)
+              (= st :last-ack)   (remove! c))))))
+
+(defn established!
+  "Lock held. The handshake is done; a passive c goes to its listener."
+  [c]
+  (upd! c :state :established :cwnd (init-cwnd (:mss (tcb c))))
+  (let [l (:listener (tcb c))]
+    (when l
+      (upd! c :listener nil)
+      (when (not (offer! (:ch l) c))                  ; backlog full
+        (emit! c f-rst (:snd-nxt (tcb c)) 0)
+        (fail! c :reset)))))
+
+(defn ack-in!
+  "Lock held. The ACK field of s; false if s should be dropped."
+  [c s]
+  (let [t   (tcb c)
+        ack (:ack s)
+        una (:snd-una t)]
+    (cond
+      (and (= (:state t) :syn-received) (not (and (s< una ack) (s<= ack (:snd-max t)))))
+      (do (reset-reply! (:dev t) s) false)
+      (s< (:snd-max t) ack)                            ; acks what we never sent
+      (do (send-ack! c) false)
+      :else
+      (do
+        (when (= (:state t) :syn-received) (established! c))
+        (cond
+          (s< una ack) (acked! c ack)
+          (and (= ack una) (= 0 (:dlen s)) (= (:wnd s) (:snd-wnd t)) (not= una (:snd-max t)))
+          (let [d (inc (:dupacks t))]                  ; duplicate ACK
+            (upd! c :dupacks d)
+            (when (= d 3)                              ; fast retransmit
+              (let [t (tcb c) flight (s- (:snd-max t) una)]
+                (count! c :tcp-fast-retransmits)
+                (upd! c :ssthresh (max (quot flight 2) (* 2 (:mss t)))
+                         :cwnd (max (quot flight 2) (* 2 (:mss t))) :timed nil)
+                (let [n (min (:mss t) (:slen t))]
+                  (when (> n 0) (emit! c (bit-or f-ack f-psh) una n)))))))
+        (let [t (tcb c) seq (:seq s)]                   ; window update
+          (when (or (s< (:snd-wl1 t) seq) (and (= (:snd-wl1 t) seq) (s<= (:snd-wl2 t) ack)))
+            (upd! c :snd-wnd (:wnd s) :snd-wl1 seq :snd-wl2 ack)
+            (when (= 0 (:wnd s)) (upd! c :retries 0))))   ; alive, just full
+        (not= (:state (tcb c)) :closed)))))
+
+(def receiving #{:established :fin-wait-1 :fin-wait-2})
+
+(defn data-in!
+  "Lock held. The data and FIN of s. True if s needs an ACK."
+  [c s]
+  (let [t    (tcb c)
+        rn   (:rcv-nxt t)
+        seq  (:seq s)
+        dlen (:dlen s)]
+    (if (s< rn seq)
+      (do (count! c :tcp-out-of-order) true)           ; a gap: drop, dup ACK
+      (let [skip (s- rn seq)                           ; bytes we have already
+            fresh (max 0 (- dlen skip))
+            take (if (contains? receiving (:state t)) (min fresh (rcv-window t)) 0)
+            took (and (> take 0)
+                      (offer! (:rx c) (beer.bytes/slice (:buf s) (+ (:doff s) skip) take)))
+            got  (if took take 0)]
+        (when took
+          (upd! c :rcv-nxt (s+ rn got) :rcv-queued (+ (:rcv-queued t) got)
+                   :rcv-items (inc (:rcv-items t))))
+        (when (and (:fin? s) (= (s+ seq dlen) (:rcv-nxt (tcb c)))   ; a new FIN, data all in
+                   (contains? receiving (:state t)))
+          (upd! c :rcv-nxt (s+ (:rcv-nxt (tcb c)) 1))
+          (beer.core/close! (:rx c))
+          (let [st (:state (tcb c))]
+            (cond (= st :established) (upd! c :state :close-wait)
+                  (= st :fin-wait-1)  (if (:fin-acked? (tcb c)) (time-wait! c) (upd! c :state :closing))
+                  (= st :fin-wait-2)  (time-wait! c))))
+        (or (> dlen 0) (:fin? s))))))
+
+(defn syn-sent-in!
+  "Lock held. s arrives for c in :syn-sent."
+  [c s]
+  (let [t      (tcb c)
+        ack-ok (and (:ack? s) (s< (:iss t) (:ack s)) (s<= (:ack s) (:snd-max t)))]
+    (cond
+      (and (:ack? s) (not ack-ok)) (when (not (:rst? s)) (reset-reply! (:dev t) s))
+      (:rst? s) (when ack-ok (fail! c :refused))
+      (:syn? s)
+      (do (upd! c :irs (:seq s) :rcv-nxt (s+ (:seq s) 1)
+                   :mss (min (our-mss (:dev t)) (or (:mss s) mss-default)))
+          (if ack-ok
+            (do (acked! c (:ack s))
+                (upd! c :snd-wnd (:wnd s) :snd-wl1 (:seq s) :snd-wl2 (:ack s))
+                (established! c)
+                (send-ack! c)
+                (output! c))
+            (do (upd! c :state :syn-received)           ; simultaneous open
+                (emit-syn! c (bit-or f-syn f-ack))))))))
+
+(defn segment-in!
+  "Lock held. s arrives for c (RFC 9293 3.10.7.4, shortened)."
+  [c s]
+  (let [t   (tcb c)
+        st  (:state t)
+        rn  (:rcv-nxt t)
+        wnd (rcv-window t)
+        seq (:seq s)
+        ok  (if (= (:slen s) 0)
+              (if (= wnd 0) (= seq rn) (in-win? seq rn wnd))
+              (and (> wnd 0) (or (in-win? seq rn wnd) (in-win? (s+ seq (dec (:slen s))) rn wnd))))]
+    (cond
+      (= st :closed) nil
+      (= st :syn-sent) (syn-sent-in! c s)
+      (not ok) (when (not (:rst? s))
+                 (when (= st :time-wait) (time-wait! c))
+                 (when (and (:ack? s) (not (:syn? s)))   ; old or past a full window: the ACK
+                   (ack-in! c s))                        ; still counts (a resent FIN, probes)
+                 (when (not= (state c) :closed)
+                   (when (or (> (:slen s) 0) (not= wnd 0)) (send-ack! c))
+                   (output! c)))
+      (:rst? s) (if (= st :syn-received) (remove! c) (fail! c :reset))
+      (:syn? s) (send-ack! c)                          ; challenge ACK (RFC 5961)
+      (not (:ack? s)) nil
+      (ack-in! c s)
+      (do (when (data-in! c s) (send-ack! c))
+          (output! c)))))
+
+(defn passive-open!
+  "SYN s arrives at listener l on dev."
+  [dev l s]
+  (let [c (new-conn :syn-received dev (seg-mac s) (:dport s) (:src s) (:sport s))]
+    (upd! c :irs (:seq s) :rcv-nxt (s+ (:seq s) 1) :listener l
+             :mss (min (our-mss dev) (or (:mss s) mss-default))
+             :snd-wnd (:wnd s) :snd-wl1 (:seq s) :snd-wl2 (:iss (tcb c)))
+    (swap! conns assoc (:key c) c)
+    (locked c (fn [] (emit-syn! c (bit-or f-syn f-ack))))))
+
+(defn input!
+  "beer.ipv4 handler for protocol 6."
+  [dev buf]
+  (let [off (beer.ipv4/payload-off buf)
+        len (beer.ipv4/payload-len buf)
+        nm  (:name dev)]
+    (cond
+      (or (< len hdr) (< (* 4 (bit-shift-right (beer.bytes/u8 buf (+ off 12)) 4)) hdr)
+          (> (* 4 (bit-shift-right (beer.bytes/u8 buf (+ off 12)) 4)) len))
+      (beer.net/count! nm :tcp-malformed)
+      (not= 0 (beer.net.checksum/checksum buf off len
+                (beer.ipv4/pseudo-sum (beer.ipv4/src buf) (beer.ipv4/dst buf) beer.ipv4/proto-tcp len)))
+      (beer.net/count! nm :tcp-bad-checksum)
+      (not= (beer.ipv4/dst buf) (:ip (beer.net/addr nm)))   ; no broadcast TCP
+      (beer.net/count! nm :tcp-not-ours)
+      :else
+      (let [s (parse buf off len)
+            c (get @conns [(:dport s) (:src s) (:sport s)])
+            l (get @listeners (:dport s))]
+        (beer.net/count! nm :tcp-in)
+        (cond
+          c (locked c (fn [] (segment-in! c s)))
+          (:rst? s) nil
+          (and l (:syn? s) (not (:ack? s))) (passive-open! dev l s)
+          :else (reset-reply! dev s))))))
+
+;; ── the timer ─────────────────────────────────────────────────────────────
+
+(defn retransmit!
+  "Lock held. c's retransmission timer went off."
+  [c]
+  (let [t  (tcb c)
+        st (:state t)
+        r  (inc (:retries t))]
+    (if (> r (if (contains? #{:syn-sent :syn-received} st) syn-retries max-retries))
+      (fail! c :timeout)
+      (let [flight (s- (:snd-max t) (:snd-una t))]
+        (count! c :tcp-retransmits)
+        (upd! c :retries r :rto (min rto-max (* 2 (:rto t))) :rto-at nil :timed nil :dupacks 0
+                 :ssthresh (max (quot flight 2) (* 2 (:mss t))) :cwnd (:mss t))
+        (cond
+          (= st :syn-sent) (emit-syn! c f-syn)
+          (= st :syn-received) (emit-syn! c (bit-or f-syn f-ack))
+          :else
+          (do (upd! c :snd-nxt (:snd-una t))            ; go back to snd-una
+              (when (and (= 0 (output! c)) (> (:slen t) 0))
+                (emit! c (bit-or f-ack f-psh) (:snd-una t) 1)  ; zero-window probe
+                (sent! c (:snd-una t) 1))))))))
+
+(defn tick! []
+  (let [now (nano-time)]
+    (doseq [c (vals @conns)]
+      (let [t (tcb c)]
+        (cond (and (:tw-at t) (> now (:tw-at t)))
+              (locked c (fn [] (when (= (state c) :time-wait) (remove! c))))
+              (and (:rto-at t) (> now (:rto-at t)))
+              (locked c (fn [] (let [t (tcb c)]
+                                 (when (and (:rto-at t) (> (nano-time) (:rto-at t)))
+                                   (retransmit! c))))))))))
+
+(beer.reload/defonce generation (atom 0))
+(beer.reload/defonce timer-errors (atom 0))
+
+(defn start-timer!
+  "(Re)start the task that runs the retransmission and TIME-WAIT timers."
+  []
+  (let [gen (swap! generation inc)]
+    (spawn (fn []
+             (loop []
+               (when (= @generation gen)
+                 (sleep tick-ms)
+                 (try (tick!) (catch e (swap! timer-errors inc)))
+                 (recur)))))
+    gen))
+
+;; ── the API ───────────────────────────────────────────────────────────────
+
+(defn connect
+  "Open a connection to host:port; waits for the handshake, throws
+  ex-info (:error :refused or :timeout) if it fails."
+  [host port]
+  (let [dst      (beer.net/ip host)
+        [nm hop] (beer.ipv4/route dst)
+        dev      (beer.net/device nm)
+        mac      (if (= hop beer.ipv4/broadcast-ip) nil (beer.arp/resolve nm hop))]
+    (when (nil? mac)
+      (throw (ex-info (str "tcp: host unreachable: " (beer.net/ip->string hop)) {:dst dst :error :unreachable})))
+    (let [c (new-conn :syn-sent dev mac (free-port) dst port)]
+      (swap! conns assoc (:key c) c)
+      (locked c (fn [] (emit-syn! c f-syn)))
+      (loop []
+        (let [st (state c)]
+          (cond (= st :syn-sent) (do (yield) (recur))
+                (= st :closed)
+                (throw (ex-info (str "tcp: " (beer.net/ip->string dst) ":" port ": "
+                                     (beer.core/name (:error (tcb c))))
+                                {:dst dst :port port :error (:error (tcb c))}))
+                :else c))))))
+
+(defn as-bytes [data]
+  (if (string? data) (beer.bytes/from-string data) data))
+
+(defn closed-error [c what]
+  (ex-info (str "tcp: " what ": connection " (beer.core/name (or (:error (tcb c)) :closed)))
+           {:error (or (:error (tcb c)) :closed)}))
+
+(defn send!
+  "Queue data (a string or ByteBuffer; or n bytes of buf from off) on c;
+  waits while the send buffer is full. Returns the number of bytes."
+  ([c data]
+   (let [b (as-bytes data)] (send! c b 0 (beer.bytes/capacity b))))
+  ([c buf off n]
+   (loop [o off left n]
+     (if (= left 0)
+       n
+       (let [k (locked c
+                 (fn []
+                   (let [t (tcb c)]
+                     (when (or (not (contains? #{:established :close-wait} (:state t))) (:fin? t))
+                       (throw (closed-error c "send!")))
+                     (let [k    (min left (- snd-buf (:slen t)))
+                           sb   (:sbuf t)
+                           at   (mod (+ (:shead t) (:slen t)) snd-buf)
+                           k1   (min k (- snd-buf at))]
+                       (when (> k 0)
+                         (beer.bytes/copy! sb at buf o k1)
+                         (when (> k k1) (beer.bytes/copy! sb 0 buf (+ o k1) (- k k1)))
+                         (upd! c :slen (+ (:slen t) k))
+                         (output! c))
+                       k))))]
+         (when (= k 0) (yield))
+         (recur (+ o k) (- left k)))))))
+
+(defn consumed!
+  "After recv! took b: free its window, and tell the peer if that opens it
+  by enough to matter."
+  [c b]
+  (locked c
+    (fn []
+      (let [t (tcb c)]
+        (upd! c :rcv-queued (- (:rcv-queued t) (beer.bytes/capacity b))
+                 :rcv-items (dec (:rcv-items t)))
+        (when (and (contains? receiving (:state t))
+                   (>= (- (rcv-window (tcb c)) (:rcv-adv t)) (min (quot rcv-buf 2) (:mss t))))
+          (send-ack! c))))))
+
+(defn recv!
+  "The next chunk of data from c as a ByteBuffer; waits for it, or up to
+  timeout-ms (then nil). nil at the end of the data (the peer closed); if
+  the connection was reset, throws instead."
+  ([c]
+   (let [b (<! (:rx c))]
+     (if b
+       (do (consumed! c b) b)
+       (when (contains? #{:reset :timeout} (:error (tcb c))) (throw (closed-error c "recv!"))))))
+  ([c timeout-ms]
+   (let [deadline (+ (nano-time) (ms->ns timeout-ms))]
+     (loop []
+       (let [b (poll! (:rx c))]
+         (cond b (do (consumed! c b) b)
+               (contains? #{:closed :close-wait :closing :last-ack :time-wait} (:state (tcb c)))
+               (recv! c)                                ; no more is coming: don't wait
+               (< (nano-time) deadline) (do (yield) (recur))
+               :else nil))))))
+
+(defn recv-string!
+  "recv! as a string (nil at the end)."
+  ([c] (let [b (recv! c)] (when b (beer.bytes/->string b))))
+  ([c timeout-ms] (let [b (recv! c timeout-ms)] (when b (beer.bytes/->string b)))))
+
+(defn close!
+  "Close c (a connection: FIN after the queued data, doesn't wait) or a
+  listener."
+  [c]
+  (if (:listener? c)
+    (do (swap! listeners dissoc (:port c))
+        (beer.core/close! (:ch c)))
+    (locked c
+      (fn []
+        (let [st (state c)]
+          (cond (contains? #{:syn-sent :syn-received} st) (remove! c)
+                (contains? #{:established :close-wait} st) (do (upd! c :fin? true) (output! c))
+                :else nil)))))
+  nil)
+
+(defn abort!
+  "Reset c now: a RST to the peer, queued data dropped."
+  [c]
+  (locked c
+    (fn []
+      (when (not= (state c) :closed)
+        (when (not= (state c) :syn-sent)
+          (emit! c (bit-or f-rst f-ack) (:snd-nxt (tcb c)) 0))
+        (fail! c :aborted))))
+  nil)
+
+(defn listen
+  "A listener on port; (accept it) takes its connections."
+  [port]
+  (when (not (port-free? port))
+    (throw (ex-info (str "tcp: port " port " in use") {:port port})))
+  (let [l {:listener? true :port port :ch (chan backlog)}]
+    (swap! listeners assoc port l)
+    l))
+
+(defn accept
+  "The next established connection on listener l; waits for it, or up to
+  timeout-ms (then nil). nil once l is closed."
+  ([l] (<! (:ch l)))
+  ([l timeout-ms]
+   (let [deadline (+ (nano-time) (ms->ns timeout-ms))]
+     (loop []
+       (or (poll! (:ch l))
+           (when (< (nano-time) deadline) (yield) (recur)))))))
+
+(defn echo-server!
+  "Echo every connection to port back to its sender, each in a task of
+  its own; (close! the-listener) stops taking new ones. Returns it."
+  [port]
+  (let [l (listen port)]
+    (spawn (fn []
+             (loop []
+               (let [c (accept l)]
+                 (when c
+                   (spawn (fn []
+                            (loop [] (let [b (recv! c)] (when b (send! c b) (recur))))
+                            (close! c)))
+                   (recur))))))
+    l))
+
+(defn info
+  "c's addresses, state and counters, for the REPL."
+  [c]
+  (let [t (tcb c)]
+    {:local (str (beer.net/ip->string (:ip (beer.net/addr (:name (:dev t))))) ":" (:lport t))
+     :remote (str (beer.net/ip->string (:rip t)) ":" (:rport t))
+     :state (:state t) :error (:error t)
+     :unacked (s- (:snd-max t) (:snd-una t)) :queued (:slen t)
+     :snd-wnd (:snd-wnd t) :cwnd (:cwnd t) :rto (:rto t) :srtt (:srtt t)
+     :rcv-queued (:rcv-queued t)}))
+
+(defn connections [] (map info (vals @conns)))
+
+(beer.ipv4/handle! beer.ipv4/proto-tcp input!)
+(start-timer!)

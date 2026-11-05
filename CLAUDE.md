@@ -65,6 +65,7 @@ beeros/
 │   ├── ipv4.beer      ← beer.ipv4: input checks, route, send!, reply!
 │   ├── icmp.beer      ← beer.icmp: echo replies, ping, port unreachable
 │   ├── udp.beer       ← beer.udp: sockets (open, send!, recv!, close!), echo-server!
+│   ├── tcp.beer       ← beer.tcp: connect, listen/accept, send!, recv!, close!, retransmission
 │   ├── dns.beer       ← beer.dns: stub resolver (A records, cache); host names in beer.net/ip
 │   ├── tty.beer       ← beer.tty: ttys (keystroke source + ANSI sink); serial tty
 │   ├── lineedit.beer  ← beer.lineedit: REPL line editor (history, completion)
@@ -82,6 +83,7 @@ beeros/
 ├── scripts/net-ip.beer ← IPv4/ICMP: pings, a fake interface for echo replies
 ├── scripts/net-udp.beer ← UDP, with scripts/udp-peer.py on the host
 ├── scripts/net-dns.beer ← DNS against slirp's 10.0.2.3 (real names)
+├── scripts/net-tcp.beer ← TCP, with scripts/tcp-peer.py on the host
 └── Makefile
 ```
 
@@ -295,12 +297,14 @@ NET=1` attaches one on QEMU's user network (gateway 10.0.2.2).
 `/etc/beeros.edn` at boot), one receiver task per interface (`start!`)
 and handlers by EtherType (`handle!`); `beer.arp` (`resolve`) and
 `beer.ipv4` (packets read in place, `send!`, `reply!`, handlers by
-protocol) on it, `beer.icmp` (`ping`) and `beer.udp` (sockets over
-channels) on that, `beer.dns` on UDP (it makes `beer.net/ip` accept host
-names). `beer.net.checksum` uses
+protocol) on it, `beer.icmp` (`ping`), `beer.udp` (sockets over
+channels) and `beer.tcp` (`connect`, `listen`/`accept`, `send!`,
+`recv!`; a lock per connection, a timer task) on that, `beer.dns` on
+UDP (it makes `beer.net/ip` accept host names). `beer.net.checksum` uses
 `beer.net.native/checksum` (`kernel/net_natives.c`, the stack's one
 native) unless `:net {:native false}`. Handlers run in the receiver task:
-never `beer.arp/resolve` there. TCP next.
+never `beer.arp/resolve` there. Update big maps (the TCB) with `assoc`,
+not `merge`: beerlang's `merge` walks the whole first map.
 
 ## Console (`beer.tty`, `beer.lineedit`)
 

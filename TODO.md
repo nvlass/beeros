@@ -85,7 +85,8 @@ register/whereis); `beer.srv` posts channels under names and mounts
 file system types are pluggable (`register-type!`). Next:
 
 - Real sockets come with networking (virtio-net, ARP, IPv4, ICMP, UDP,
-  DNS done; TCP next, docs/network.md); then hive's distribution works between machines.
+  DNS, TCP done, docs/network.md); then hive's distribution works between
+  machines. TCP is ~0.5 MB/s in QEMU: next costs are in docs/network.md.
 - Once networking is up: a small network game on `beer.hive` (two
   beeros machines, or QEMU instances, playing `bounce`-style over remote
   actors) — a demo of distribution and a good test of hive on beeros.

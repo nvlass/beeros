@@ -4,9 +4,9 @@ Status: frame interface and virtio-net driver done (`lib/net.beer`,
 `lib/virtio_net.beer`; ARP and ping to QEMU's slirp gateway work on
 virt-riscv and virt-armv7); one native (`beer.net.native/checksum`);
 measurements of a beerlang stack's hot paths. Stack: receiver tasks,
-ARP, IPv4, ICMP echo, UDP sockets and a DNS resolver (`lib/arp.beer`,
-`ipv4.beer`, `icmp.beer`, `udp.beer`, `dns.beer`, `checksum.beer`); TCP
-next.
+ARP, IPv4, ICMP echo, UDP sockets, a DNS resolver and TCP
+(`lib/arp.beer`, `ipv4.beer`, `icmp.beer`, `udp.beer`, `dns.beer`,
+`tcp.beer`, `checksum.beer`).
 
 Two interfaces, because network hardware comes in two shapes: devices that
 run TCP/IP themselves (you ask them for connections) and devices that move
@@ -245,6 +245,72 @@ in 4 s, an absent one (10.0.2.99, ARP fails too) in 6 s. (1.1.1.1 is
 unreachable from this network, host included, so names that resolve to
 it are no good for tests.)
 
+### TCP
+
+`beer.tcp` (`lib/tcp.beer`), the handler for protocol 6:
+
+```clojure
+(def c (beer.tcp/connect "example.com" 80))      ; waits for the handshake; throws :refused/:timeout
+(beer.tcp/send! c "HEAD / HTTP/1.0\r\n\r\n")  ; string or ByteBuffer; waits while the buffer is full
+(beer.tcp/recv! c 5000)                          ; next ByteBuffer; nil at the end (or on timeout)
+(beer.tcp/close! c)                              ; FIN after the queued data; doesn't wait
+(def l (beer.tcp/listen 7777)) (beer.tcp/accept l)
+(beer.tcp/echo-server! 5555)                     ; echoes every connection in its own task
+(beer.tcp/connections)                           ; addresses, state, windows, rto, for the REPL
+```
+
+- **Connections.** `{:key [lport rip rport] :tcb (atom {...}) :lock
+  :rx}`. The receiver task (segments), the caller's task (`send!`,
+  `recv!`, `close!`) and a timer task all change the TCB, each holding
+  the connection's lock (beerlang preempts at function entries and
+  jumps, so `swap!` alone wouldn't keep a segment's updates together).
+  The next hop's MAC is resolved at `connect` (taken from the SYN for
+  accepted connections) and kept in the TCB, so handlers never wait on
+  ARP.
+- **Sending.** `send!` copies into a 16 KB ring (the unacked and unsent
+  bytes from `snd-una`) and sends what `min(peer window, cwnd)` allows,
+  MSS-sized, PSH on every segment (no Nagle). Retransmission per RFC
+  6298 (RTT from one timed segment at a time, Karn; RTO 200 ms to 60 s,
+  doubling), go-back to `snd-una` on a timeout; slow start, congestion
+  avoidance and fast retransmit on 3 duplicate ACKs (RFC 5681,
+  simplified: no fast recovery); 1-byte probes into a zero window.
+  Gives up after 8 retransmissions (4 for a SYN: `connect` fails after
+  ~31 s).
+- **Receiving.** In-order data only: an out-of-order segment is dropped
+  and re-ACKed (`:tcp-out-of-order`), and the sender's retransmission
+  fills the gap. Each data segment is ACKed at once (no delayed ACKs).
+  Data goes into `:rx` (a channel, 64 chunks) and counts against a 16 KB
+  window; `recv!` frees it and sends a window update when that opens
+  the window by an MSS. A FIN closes `:rx`, so `recv!` returns nil.
+- **Segments that are out of window** still have their ACK processed
+  (RFC 9293 allows it for a zero window; for a resent FIN that also
+  acknowledges ours it saves a retransmission, as Linux does).
+- No window scaling, SACK, timestamps or urgent data; the MSS option
+  only. A RST is checked against the window (not RFC 5961's exact
+  match); a SYN in a synchronized state gets a challenge ACK. TIME-WAIT
+  lasts 10 s.
+- The timer task wakes every 50 ms (`sleep`, so it costs nothing in
+  between) for retransmissions and TIME-WAIT.
+
+`scripts/net-tcp.beer` with `scripts/tcp-peer.py` on the host, same on
+both boards: connect (5 ms; ~60 ms with the gateway's ARP), echo, FIN
+and TIME-WAIT; 200 KB to a host sink, checked there, in 410-560 ms
+(~400 KB/s); 200 KB from a host source, checked here, in 310-390 ms
+(~550 KB/s); a closed host port is refused; the host reaches
+`echo-server!` through slirp's hostfwd; `HEAD /` to example.com gets
+`HTTP/1.1 200 OK`; all connections gone after TIME-WAIT. On the host
+beerlang, a loopback interface that drops every 3rd to 7th frame still
+delivers 100 KB intact (retransmissions and fast retransmits).
+
+First version: ~6.6 ms per received segment in QEMU (from a pcap: slirp
+had ~10 segments in flight, the guest was the bottleneck), almost all
+in `(swap! tcb merge {...})`. beerlang's `merge` walks the whole first
+map: 23 µs for 3 keys into the 38-key TCB, against 1.3 µs for `(apply
+swap! tcb assoc kvs)`. With assoc (and unrolled `put-mac!`/`get-mac`)
+a segment costs ~50 µs on the host without the checksum, ~1.8 ms in
+QEMU. Next costs: the per-segment map from `parse` and ~20 TCB updates;
+then RX by interrupt instead of a polling receiver.
+
 ### TCP/IP stack
 
 Needed only for the frame interface. Options: lwIP in C behind natives
@@ -330,4 +396,4 @@ source as the reference (and what the docs show):
 1. ESP-AT over UART (gets the machine online with the least code).
 2. virtio-net + a beerlang stack (ARP/ICMP/UDP first) under QEMU: done.
    Now the likely first step, since development happens in QEMU.
-3. TCP in that stack, then ESP-Hosted / on-board MACs on real hardware.
+3. TCP in that stack: done. Then ESP-Hosted / on-board MACs on real hardware.

@@ -1,0 +1,23 @@
+;; Test for beer.dns on QEMU's user network (no disk; slirp's DNS at
+;; 10.0.2.3 forwards to the host's resolver, so the names are real ones).
+;; Fed like the other net-*.beer scripts.
+(beer.net/up! "eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2" :dns "10.0.2.3"})
+(println "LABELS" (beer.dns/labels "www.example.com.") (beer.net/dotted? "10.0.2.3")
+         (beer.net/dotted? "example.com"))
+(println "QUERY" (beer.bytes/hex (beer.dns/query 4660 "a.bc")))
+(defn timed [f] (let [t0 (nano-time) r (f)] [r (quot (- (nano-time) t0) 1000)]))
+(let [[ip us] (timed (fn [] (beer.dns/resolve "example.com")))]
+  (println "RESOLVE" (beer.net/ip->string ip) us "us"))
+(let [[ip us] (timed (fn [] (beer.dns/resolve "example.com")))]
+  (println "CACHED" (beer.net/ip->string ip) us "us"))
+(println "CNAME" (map beer.net/ip->string (:addrs (beer.dns/lookup "www.github.com"))))
+(println "NXDOMAIN" (beer.dns/lookup "no-such-host.invalid"))
+(println "THROWS" (try (beer.dns/resolve "no-such-host.invalid") (catch e (:message e))))
+(println "PING" (beer.icmp/ping "dns.google" 2))
+(beer.net/configure! "eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2"})
+(println "NO-SERVERS" (beer.dns/lookup "example.org"))
+(beer.net/configure! "eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2" :dns "10.0.2.2"})
+(let [[r us] (timed (fn [] (beer.dns/lookup "example.org")))] (println "TIMEOUT" r (quot us 1000) "ms"))
+(beer.net/configure! "eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2" :dns "10.0.2.99"})
+(let [[r us] (timed (fn [] (beer.dns/lookup "example.org")))] (println "UNREACHABLE" r (quot us 1000) "ms"))
+(println "STATS" (beer.net/stats "eth0") (keys @beer.udp/sockets))

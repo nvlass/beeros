@@ -4,8 +4,9 @@ Status: frame interface and virtio-net driver done (`lib/net.beer`,
 `lib/virtio_net.beer`; ARP and ping to QEMU's slirp gateway work on
 virt-riscv and virt-armv7); one native (`beer.net.native/checksum`);
 measurements of a beerlang stack's hot paths. Stack: receiver tasks,
-ARP, IPv4, ICMP echo and UDP sockets (`lib/arp.beer`, `ipv4.beer`,
-`icmp.beer`, `udp.beer`, `checksum.beer`); TCP next.
+ARP, IPv4, ICMP echo, UDP sockets and a DNS resolver (`lib/arp.beer`,
+`ipv4.beer`, `icmp.beer`, `udp.beer`, `dns.beer`, `checksum.beer`); TCP
+next.
 
 Two interfaces, because network hardware comes in two shapes: devices that
 run TCP/IP themselves (you ask them for connections) and devices that move
@@ -100,7 +101,7 @@ network: guest 10.0.2.15, gateway 10.0.2.2, DNS 10.0.2.3.
 `beer.net` also holds what every protocol shares:
 
 - **Addresses**: `(configure! "eth0" {:ip "10.0.2.15" :prefix 24
-  :gateway "10.0.2.2"})`, stored as integers (`ip`, `ip->string`,
+  :gateway "10.0.2.2" :dns "10.0.2.3"})`, stored as integers (`ip`, `ip->string`,
   `netmask`, `on-link?`). At boot `/etc/init.beer` applies `:net` from
   `/etc/beeros.edn` (`{:native true :interfaces {"eth0" {...}}}`, QEMU's
   user network there) to the interfaces that exist and calls `start!`.
@@ -212,6 +213,37 @@ the fake interface a good and a checksum-less datagram are delivered, a
 bad one dropped, and 40 into a 32-deep queue drop 8. slirp drops a
 datagram whose ARP request for the guest goes unanswered for ~1 s, so
 the host side must start after the interface is up (as on a real LAN).
+
+### DNS
+
+`beer.dns` (`lib/dns.beer`), a stub resolver over `beer.udp`: A records
+only, from the servers in the interfaces' `:dns` (`configure!`;
+`/etc/beeros.edn` has slirp's 10.0.2.3, which forwards to the host's
+resolver).
+
+- `(lookup "example.com")` → `{:addrs [ip ...]}` or `{:error kw}`
+  (`:no-such-name`, also for a name with no A records; `:timeout`;
+  `:no-servers`; a server's rcode). `(resolve name)` → the first
+  address, or throws. Answers are cached for their (smallest) TTL;
+  `flush!`.
+- Each server gets 2 tries of 2 s, one fresh socket per try (closed in
+  `finally`); replies must come from the server and carry the query's
+  id. An unreachable server (ARP fails) counts as no answer.
+- The parser skips compressed names and takes the A records among the
+  answers, so CNAME chains the server resolves just work; a truncated or
+  garbled reply parses as nil (no answer) instead of throwing.
+- It installs itself as `beer.net`'s resolver: `beer.net/ip` sends
+  anything that isn't a dotted quad (`dotted?`) through it, so
+  `(beer.icmp/ping "dns.google")` and `(beer.udp/send! s "host" ...)`
+  take names. Like ARP it waits, so not from a `beer.net` handler.
+
+`scripts/net-dns.beer`, both boards: example.com resolves in 20-60 ms
+(the host's resolver), cached in ~100 µs; www.github.com (a CNAME) and
+`ping "dns.google"` work; a .invalid name gives `:no-such-name`; no
+server `:no-servers`; a server that never answers (10.0.2.2) times out
+in 4 s, an absent one (10.0.2.99, ARP fails too) in 6 s. (1.1.1.1 is
+unreachable from this network, host included, so names that resolve to
+it are no good for tests.)
 
 ### TCP/IP stack
 

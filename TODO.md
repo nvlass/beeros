@@ -84,8 +84,8 @@ register/whereis); `beer.srv` posts channels under names and mounts
 `/srv` (write = send, read = take, ls, rm), after Plan 9; `beer.fs`
 file system types are pluggable (`register-type!`). Next:
 
-- Real sockets come with networking (virtio-net, ARP, IPv4, ICMP, UDP
-  done; TCP next, docs/network.md); then hive's distribution works between machines.
+- Real sockets come with networking (virtio-net, ARP, IPv4, ICMP, UDP,
+  DNS done; TCP next, docs/network.md); then hive's distribution works between machines.
 - Once networking is up: a small network game on `beer.hive` (two
   beeros machines, or QEMU instances, playing `bounce`-style over remote
   actors) — a demo of distribution and a good test of hive on beeros.

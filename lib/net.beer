@@ -51,18 +51,32 @@
 (defn get-mac [buf off]
   (vec (map (fn [i] (beer.bytes/u8 buf (+ off i))) (range 6))))
 
+(defn dotted?
+  "Is s a dotted-quad address like \"10.0.2.15\"?"
+  [s]
+  (and (string? s)
+       (every? (fn [c] (or (= c \.) (and (>= (char-code c) 48) (<= (char-code c) 57)))) (seq s))
+       (= 3 (count (filter (fn [c] (= c \.)) (seq s))))))
+
+;; Turns host names into addresses for ip; beer.dns installs its resolve.
+(beer.reload/defonce resolver (atom nil))
+
 (defn ip
-  "An IPv4 address as an integer, from \"10.0.2.15\" (integers pass through)."
+  "An IPv4 address as an integer, from \"10.0.2.15\" (integers pass
+  through) or a host name (through the resolver, beer.dns)."
   [a]
-  (if (number? a)
-    a
+  (cond
+    (number? a) a
+    (dotted? a)
     (loop [i 0 part 0 acc 0]
       (if (= i (count a))
         (+ (* acc 256) part)
         (let [c (subs a i (inc i))]
           (if (= c ".")
             (recur (inc i) 0 (+ (* acc 256) part))
-            (recur (inc i) (+ (* part 10) (read-string c)) acc)))))))
+            (recur (inc i) (+ (* part 10) (read-string c)) acc)))))
+    @resolver (@resolver a)
+    :else (throw (ex-info (str "not an address: " a) {:addr a}))))
 
 (defn ip->string [n]
   (str (bit-and (bit-shift-right n 24) 255) "." (bit-and (bit-shift-right n 16) 255) "."
@@ -73,14 +87,16 @@
 
 ;; ── interface addresses ───────────────────────────────────────────────────
 
-(beer.reload/defonce addrs (atom {}))   ; name -> {:ip :prefix :gateway}, integers
+(beer.reload/defonce addrs (atom {}))   ; name -> {:ip :prefix :gateway :dns}, integers
 
 (defn configure!
-  "Give interface name an address: {:ip \"10.0.2.15\" :prefix 24 :gateway \"10.0.2.2\"}."
+  "Give interface name an address: {:ip \"10.0.2.15\" :prefix 24
+  :gateway \"10.0.2.2\" :dns \"10.0.2.3\"} (gateway and dns optional)."
   [name opts]
   (let [a {:ip      (ip (:ip opts))
            :prefix  (get opts :prefix 24)
-           :gateway (when (:gateway opts) (ip (:gateway opts)))}]
+           :gateway (when (:gateway opts) (ip (:gateway opts)))
+           :dns     (when (:dns opts) (ip (:dns opts)))}]
     (swap! addrs assoc name a)
     a))
 

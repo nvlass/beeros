@@ -13,4 +13,5 @@
  ;; readable); interface addresses (beer.net/configure!), here QEMU's user
  ;; network (make run NET=1). Interfaces that aren't there are skipped.
  :net      {:native     true
-            :interfaces {"eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2"}}}}
+            :interfaces {"eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2"
+                                 :dns "10.0.2.3"}}}}

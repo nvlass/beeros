@@ -1,0 +1,149 @@
+;; beer.dns — a DNS stub resolver (RFC 1035) over beer.udp
+;;
+;; Asks the servers in the interfaces' :dns for A records, follows the
+;; CNAMEs the server answers with, caches answers for their TTL. Installs
+;; itself as beer.net's resolver, so beer.net/ip (and everything taking
+;; an address: beer.icmp/ping, beer.udp/send!, ...) accepts host names.
+;; Waits for the reply, so call it from a task, not a beer.net handler.
+
+(ns beer.dns)
+
+(def port       53)
+(def type-a     1)
+(def type-cname 5)
+(def class-in   1)
+(def tries      2)          ; per server
+(def timeout-ms 2000)       ; per try
+(def hdr        12)         ; id, flags, qd/an/ns/ar counts
+
+(def rcodes {0 :ok 1 :format-error 2 :server-failure 3 :no-such-name 4 :not-implemented 5 :refused})
+
+(beer.reload/defonce cache (atom {}))   ; name -> {:addrs [ip ...] :expires nano-time}
+(beer.reload/defonce next-id (atom (bit-and (nano-time) 0xFFFF)))
+
+(defn servers
+  "The DNS servers of the configured interfaces."
+  []
+  (distinct (filter (fn [s] s) (map :dns (vals @beer.net/addrs)))))
+
+;; ── queries ───────────────────────────────────────────────────────────────
+
+(defn labels
+  "\"www.example.com\" -> [\"www\" \"example\" \"com\"] (a trailing dot is fine)."
+  [name]
+  (loop [i 0 start 0 acc []]
+    (cond (= i (count name))
+          (if (< start i) (conj acc (subs name start i)) acc)
+          (= (subs name i (inc i)) ".")
+          (recur (inc i) (inc i) (if (< start i) (conj acc (subs name start i)) acc))
+          :else (recur (inc i) start acc))))
+
+(defn query
+  "A query for name's A records, as a ByteBuffer."
+  [id name]
+  (let [ls  (labels name)
+        len (+ hdr (reduce + 0 (map (fn [l] (inc (count l))) ls)) 1 4)
+        b   (beer.bytes/alloc len)]
+    (when (or (empty? ls) (some (fn [l] (> (count l) 63)) ls))
+      (throw (ex-info (str "dns: bad name " name) {:name name})))
+    (beer.bytes/u16be! b 0 id)
+    (beer.bytes/u16be! b 2 0x0100)                 ; recursion desired
+    (beer.bytes/u16be! b 4 1)                      ; one question
+    (loop [ls ls o hdr]
+      (if (empty? ls)
+        (do (beer.bytes/u8! b o 0)
+            (beer.bytes/u16be! b (+ o 1) type-a)
+            (beer.bytes/u16be! b (+ o 3) class-in))
+        (let [l (beer.bytes/from-string (first ls)) n (beer.bytes/capacity l)]
+          (beer.bytes/u8! b o n)
+          (beer.bytes/copy! b (inc o) l 0 n)
+          (recur (rest ls) (+ o 1 n)))))
+    b))
+
+;; ── answers ───────────────────────────────────────────────────────────────
+
+(defn skip-name
+  "Offset just past the (possibly compressed) name at off."
+  [b off]
+  (loop [o off]
+    (let [n (beer.bytes/u8 b o)]
+      (cond (= n 0) (inc o)
+            (= (bit-and n 0xC0) 0xC0) (+ o 2)       ; pointer: the name ends here
+            :else (recur (+ o 1 n))))))
+
+(defn parse
+  "{:rcode kw :addrs [ip ...] :ttl s} from a reply to id, nil if it isn't one."
+  [b id]
+  (try
+    (let [flags (beer.bytes/u16be b 2)]
+      (when (and (= (beer.bytes/u16be b 0) id) (not= 0 (bit-and flags 0x8000)))
+        (let [qd (beer.bytes/u16be b 4)
+              an (beer.bytes/u16be b 6)
+              o  (loop [i 0 o hdr] (if (< i qd) (recur (inc i) (+ (skip-name b o) 4)) o))]
+          (loop [i 0 o o addrs [] ttl nil]
+            (if (< i an)
+              (let [r     (skip-name b o)
+                    type  (beer.bytes/u16be b r)
+                    class (beer.bytes/u16be b (+ r 2))
+                    t     (beer.bytes/u32be b (+ r 4))
+                    rdlen (beer.bytes/u16be b (+ r 8))
+                    a?    (and (= type type-a) (= class class-in) (= rdlen 4))]
+                (recur (inc i) (+ r 10 rdlen)
+                       (if a? (conj addrs (beer.bytes/u32be b (+ r 10))) addrs)
+                       (if a? (if ttl (min ttl t) t) ttl)))
+              {:rcode (get rcodes (bit-and flags 15) :unknown) :addrs addrs :ttl (or ttl 0)})))))
+    (catch e nil)))                                 ; truncated or garbled: not an answer
+
+(defn ask
+  "Ask server about name: the parsed answer, or nil if none came."
+  [server name]
+  (let [s  (beer.udp/open)
+        id (swap! next-id (fn [i] (bit-and (inc i) 0xFFFF)))]
+    (try
+      (beer.udp/send! s server port (query id name))
+      (let [deadline (+ (nano-time) (* timeout-ms 1000000))]
+        (loop []
+          (let [left (quot (- deadline (nano-time)) 1000000)
+                d    (when (> left 0) (beer.udp/recv! s left))]
+            (when d
+              (or (when (= (:from d) server) (parse (:data d) id))
+                  (recur))))))
+      (catch e nil)                                 ; server unreachable: try the next
+      (finally (beer.udp/close! s)))))
+
+;; ── lookups ───────────────────────────────────────────────────────────────
+
+(defn lookup
+  "{:addrs [ip ...]} for name, from the cache or the servers; or
+  {:error kw}: :no-such-name, :no-servers, :timeout, a server's rcode."
+  [name]
+  (let [c (get @cache name)]
+    (if (and c (< (nano-time) (:expires c)))
+      {:addrs (:addrs c) :cached? true}
+      (let [ss (servers)]
+        (if (empty? ss)
+          {:error :no-servers}
+          (loop [attempts (apply concat (repeat tries ss))]
+            (if (empty? attempts)
+              {:error :timeout}
+              (let [r (ask (first attempts) name)]
+                (cond (nil? r) (recur (rest attempts))
+                      (and (= (:rcode r) :ok) (not (empty? (:addrs r))))
+                      (do (swap! cache assoc name
+                                 {:addrs (:addrs r)
+                                  :expires (+ (nano-time) (* (max (:ttl r) 1) 1000000000))})
+                          {:addrs (:addrs r)})
+                      (= (:rcode r) :ok) {:error :no-such-name}   ; no A records
+                      :else {:error (:rcode r)})))))))))
+
+(defn resolve
+  "The first IPv4 address of name (an integer); throws if there is none."
+  [name]
+  (let [r (lookup name)]
+    (if (:error r)
+      (throw (ex-info (str "dns: " name ": " (beer.core/name (:error r))) {:name name :error (:error r)}))
+      (first (:addrs r)))))
+
+(defn flush! [] (reset! cache {}) nil)
+
+(reset! beer.net/resolver resolve)

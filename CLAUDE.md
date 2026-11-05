@@ -65,6 +65,7 @@ beeros/
 │   ├── ipv4.beer      ← beer.ipv4: input checks, route, send!, reply!
 │   ├── icmp.beer      ← beer.icmp: echo replies, ping, port unreachable
 │   ├── udp.beer       ← beer.udp: sockets (open, send!, recv!, close!), echo-server!
+│   ├── dns.beer       ← beer.dns: stub resolver (A records, cache); host names in beer.net/ip
 │   ├── tty.beer       ← beer.tty: ttys (keystroke source + ANSI sink); serial tty
 │   ├── lineedit.beer  ← beer.lineedit: REPL line editor (history, completion)
 │   └── gfx.beer       ← beerlang drawing library
@@ -80,6 +81,7 @@ beeros/
 ├── scripts/net-arp.beer ← receivers + beer.arp against slirp
 ├── scripts/net-ip.beer ← IPv4/ICMP: pings, a fake interface for echo replies
 ├── scripts/net-udp.beer ← UDP, with scripts/udp-peer.py on the host
+├── scripts/net-dns.beer ← DNS against slirp's 10.0.2.3 (real names)
 └── Makefile
 ```
 
@@ -294,7 +296,8 @@ NET=1` attaches one on QEMU's user network (gateway 10.0.2.2).
 and handlers by EtherType (`handle!`); `beer.arp` (`resolve`) and
 `beer.ipv4` (packets read in place, `send!`, `reply!`, handlers by
 protocol) on it, `beer.icmp` (`ping`) and `beer.udp` (sockets over
-channels) on that. `beer.net.checksum` uses
+channels) on that, `beer.dns` on UDP (it makes `beer.net/ip` accept host
+names). `beer.net.checksum` uses
 `beer.net.native/checksum` (`kernel/net_natives.c`, the stack's one
 native) unless `:net {:native false}`. Handlers run in the receiver task:
 never `beer.arp/resolve` there. TCP next.

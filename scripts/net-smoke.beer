@@ -1,0 +1,49 @@
+;; Smoke test for beer.virtio-net on QEMU's user network (make run NET=1):
+;; ARP for the slirp gateway 10.0.2.2, then ten ICMP echoes to it. Feed it
+;; line by line through scripts/qemu-drive.py with the line editor off, as
+;; scripts/net-bench.beer (on virt-armv7 type it with "k <line>\r" lines:
+;; "r" bursts can hang it, TODO.md). Prints DEVS, MAC, ARP-RX, GW, PING, STATS.
+(println "DEVS" (beer.net/devices))
+(def nic (beer.net/device "eth0"))
+(println "MAC" (beer.net/mac->string (:mac nic)))
+(def f (beer.bytes/alloc 1514))
+(def r (beer.bytes/alloc 1514))
+(defn put-mac! [b o m] (doseq [i (range 6)] (beer.bytes/u8! b (+ o i) (nth m i))))
+(defn get-mac [b o] (vec (map (fn [i] (beer.bytes/u8 b (+ o i))) (range 6))))
+(defn wait-frame [nic buf ms]
+  (let [dl (+ (nano-time) (* ms 1000000))]
+    (loop []
+      (let [n ((:recv-frame! nic) buf 0)]
+        (cond n n (> (nano-time) dl) nil :else (do (yield) (recur)))))))
+(put-mac! f 0 [255 255 255 255 255 255])
+(put-mac! f 6 (:mac nic))
+(beer.bytes/u16be! f 12 2054)
+(beer.bytes/u16be! f 14 1) (beer.bytes/u16be! f 16 2048)
+(beer.bytes/u8! f 18 6) (beer.bytes/u8! f 19 4) (beer.bytes/u16be! f 20 1)
+(put-mac! f 22 (:mac nic)) (beer.bytes/u32be! f 28 167772687)
+(put-mac! f 32 [0 0 0 0 0 0]) (beer.bytes/u32be! f 38 167772674)
+((:send-frame! nic) f 0 42)
+(def n (wait-frame nic r 2000))
+(println "ARP-RX" n (when n (beer.bytes/hex (beer.bytes/slice r 0 n))))
+(def gw (get-mac r 22))
+(println "GW" (beer.net/mac->string gw) "op" (beer.bytes/u16be r 20))
+(put-mac! f 0 gw)
+(beer.bytes/u16be! f 12 2048)
+(beer.bytes/fill! f 14 60 0)
+(beer.bytes/u8! f 14 69) (beer.bytes/u16be! f 16 60) (beer.bytes/u16be! f 18 1)
+(beer.bytes/u8! f 22 64) (beer.bytes/u8! f 23 1)
+(beer.bytes/u32be! f 26 167772687) (beer.bytes/u32be! f 30 167772674)
+(beer.bytes/u16be! f 24 (beer.net.native/checksum f 14 20))
+(beer.bytes/u8! f 34 8) (beer.bytes/u16be! f 38 4660) (beer.bytes/u16be! f 40 1)
+(doseq [i (range 32)] (beer.bytes/u8! f (+ 42 i) (+ 97 (rem i 26))))
+(beer.bytes/u16be! f 36 (beer.net.native/checksum f 34 40))
+(defn ping! [seq]
+  (beer.bytes/u16be! f 40 seq) (beer.bytes/u16be! f 36 0)
+  (beer.bytes/u16be! f 36 (beer.net.native/checksum f 34 40))
+  (let [t0 (nano-time)]
+    ((:send-frame! nic) f 0 74)
+    (let [n (wait-frame nic r 2000)]
+      [n (quot (- (nano-time) t0) 1000) (when n (beer.bytes/u8 r 34))
+       (when n (beer.bytes/u16be r 40)) (when n (= 0 (beer.net.native/checksum r 34 (- n 34))))])))
+(println "PING" (vec (map ping! (range 1 11))))
+(println "STATS" ((:stats nic)))

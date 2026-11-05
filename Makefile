@@ -122,7 +122,7 @@ kernel/%_beer_blob.h: lib/%.beer
 	xxd -i $< > $@
 
 # Pure-beerlang libraries loaded by kernel/beer_libs.c, in load order
-BEER_LIBS = virtio virtio_blk ext2 fs ustar pkg input virtio_input tty lineedit
+BEER_LIBS = virtio virtio_blk ext2 fs ustar pkg input virtio_input net virtio_net tty lineedit
 BEER_LIB_BLOBS = $(patsubst %,kernel/%_beer_blob.h,$(BEER_LIBS))
 
 # Fixed array name: xxd -i would derive it from the submodule path
@@ -190,8 +190,12 @@ DISK_FLAGS = $(if $(DISK),-drive file=$(DISK)$(comma)if=none$(comma)format=raw$(
 # Keyboard + mouse for the display window (virtio-input)
 INPUT_FLAGS = -device virtio-keyboard-device -device virtio-mouse-device
 
+# NET=1 attaches a virtio-net device on QEMU's user network (slirp: gateway
+# 10.0.2.2, DNS 10.0.2.3, guest 10.0.2.15)
+NET_FLAGS = $(if $(NET),-netdev user$(comma)id=net0 -device virtio-net-device$(comma)netdev=net0)
+
 run: _check_picolibc beeros.elf
-	$(QEMU) $(QEMU_FLAGS) $(DISK_FLAGS) -kernel beeros.elf
+	$(QEMU) $(QEMU_FLAGS) $(DISK_FLAGS) $(NET_FLAGS) -kernel beeros.elf
 
 # run-gfx: opens a display window + REPL on stdio
 # Uses -display cocoa on macOS; change to -display gtk on Linux.
@@ -203,7 +207,7 @@ run-gfx: _check_picolibc kernel/gfx_beer_blob.h $(if $(filter undefined,$(origin
 	$(MAKE) BOARD=$(BOARD) BEEROS_GFX=1
 	$(QEMU) $(QEMU_MACHINE) \
 	  -device ramfb -display $(DISPLAY_BACKEND) \
-	  -serial stdio -global virtio-mmio.force-legacy=false $(DISK_FLAGS) $(INPUT_FLAGS) \
+	  -serial stdio -global virtio-mmio.force-legacy=false $(DISK_FLAGS) $(INPUT_FLAGS) $(NET_FLAGS) \
 	  -kernel beeros.elf
 
 # Each variant links in its own build dir; beeros.elf is a copy of the one

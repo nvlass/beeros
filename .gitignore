@@ -5,3 +5,6 @@ beeros.bin
 *~
 *.o
 kernel/*_beer_blob.h
+
+# private: hardware notes (ZX LISP Machine keyboard, ...) stay out of the repo
+hardware/

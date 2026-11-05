@@ -1,0 +1,37 @@
+;; beer.net — network interfaces (see docs/network.md)
+;;
+;; A frame interface (raw Ethernet) is a map:
+;;   {:name "eth0" :mac [0x52 0x54 0 0x12 0x34 0x56] :mtu 1500
+;;    :send-frame! (fn [buf off len] ...)    ; ByteBuffer -> wire, nil or throws
+;;    :recv-frame! (fn [buf off] ...)}       ; wire -> buf at off: length, or nil
+;;
+;; Drivers only build these maps; the stack above uses the map.
+
+(ns beer.net)
+
+(def frame-max 1514)   ; Ethernet header + 1500-byte MTU, no FCS
+
+;; ── registry ──────────────────────────────────────────────────────────────
+
+(beer.reload/defonce registry (atom {}))
+
+(defn register-device! [dev]
+  (swap! registry assoc (:name dev) dev)
+  dev)
+
+(defn device [name] (get @registry name))
+
+(defn devices [] (keys @registry))
+
+;; ── helpers ───────────────────────────────────────────────────────────────
+
+(def hex-digits "0123456789abcdef")
+
+(defn hex2 [b]
+  (str (subs hex-digits (bit-shift-right b 4) (inc (bit-shift-right b 4)))
+       (subs hex-digits (bit-and b 15) (inc (bit-and b 15)))))
+
+(defn mac->string
+  "\"52:54:00:12:34:56\" for a MAC as a vector of six bytes."
+  [mac]
+  (reduce (fn [s b] (if (= s "") (hex2 b) (str s ":" (hex2 b)))) "" mac))

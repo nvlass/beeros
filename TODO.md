@@ -84,13 +84,24 @@ register/whereis); `beer.srv` posts channels under names and mounts
 `/srv` (write = send, read = take, ls, rm), after Plan 9; `beer.fs`
 file system types are pluggable (`register-type!`). Next:
 
-- Real sockets come with networking (virtio-net + a TCP/IP stack,
-  docs/network.md); then hive's distribution works between machines.
+- Real sockets come with networking (virtio-net done, a TCP/IP stack
+  next, docs/network.md); then hive's distribution works between machines.
 - Once networking is up: a small network game on `beer.hive` (two
   beeros machines, or QEMU instances, playing `bounce`-style over remote
   actors) — a demo of distribution and a good test of hive on beeros.
 - More Plan 9-ish files: `/srv` entries for actors (post a mailbox),
   `/dev/cons`-style windows, `/proc`-like task listing.
+
+### virt-armv7: burst serial input hangs the REPL
+
+`scripts/qemu-drive.py` "r" lines (a whole line written at once) hang
+virt-armv7 in most runs (5 of 6 at a5bcea7, without any network code):
+the echo stops partway through the line and nothing after it is
+handled, not even Enter; no fault is reported. Typed a character at a
+time ("k" lines, 20 ms apart) it works. Timing-dependent, so suspect
+the IRQ path (`hal/gic.c`, the IRQ entry's register saves, PL011 RX
+interrupt clearing) or the line editor's redraw racing the UART ring.
+virt-riscv doesn't do it.
 
 ### beeros on a phone
 

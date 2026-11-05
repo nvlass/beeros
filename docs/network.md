@@ -1,7 +1,9 @@
 # Networking
 
-Status: design, plus one native (`beer.net.native/checksum`,
-`kernel/net_natives.c`) and measurements of a beerlang stack's hot paths.
+Status: frame interface and virtio-net driver done (`lib/net.beer`,
+`lib/virtio_net.beer`; ARP and ping to QEMU's slirp gateway work on
+virt-riscv and virt-armv7); one native (`beer.net.native/checksum`);
+measurements of a beerlang stack's hot paths. No stack yet.
 
 Two interfaces, because network hardware comes in two shapes: devices that
 run TCP/IP themselves (you ask them for connections) and devices that move
@@ -59,6 +61,37 @@ socket-interface shape as ESP-AT; needs an SPI driver on the board.
 Backends: virtio-net under QEMU (same virtqueue code as virtio-blk and
 virtio-input), ESP32 running ESP-Hosted over SPI/SDIO (the ESP32 becomes a
 Wi-Fi NIC), on-board MACs on generic boards.
+
+`beer.net` (`lib/net.beer`) keeps the registry: `register-device!`,
+`device`, `devices`, plus `frame-max` (1514) and `mac->string`. A frame
+is the Ethernet header and payload, no FCS; `recv-frame!` copies into
+the caller's ByteBuffer (it throws if the frame doesn't fit), so buffer
+ownership never crosses the interface.
+
+### virtio-net (`beer.virtio-net`)
+
+`lib/virtio_net.beer`, on `beer.virtio`, loaded at boot: every device
+becomes `eth0`, `eth1`, ... in slot order (`attach!` again re-initialises
+them). `make run NET=1` (and `run-gfx`) attaches one on QEMU's user
+network: guest 10.0.2.15, gateway 10.0.2.2, DNS 10.0.2.3.
+
+- Queue 0 receives, queue 1 transmits; each descriptor points at a fixed
+  1536-byte slot in its queue's extra memory: the 12-byte virtio-net
+  header (VERSION_1 always has `num_buffers`), then the frame. 32
+  receive slots stay posted; 16 transmit slots on a free list.
+- Only `MAC` is negotiated: no checksum offload, GSO or merged receive
+  buffers, so frames go through unchanged. (Checksum offload would make
+  the device fill TCP/UDP checksums — another way to skip the hot path,
+  but only on virtio.)
+- `recv-frame!` takes one used receive slot, copies the frame out and
+  re-posts the slot; `send-frame!` takes a free transmit slot (reclaiming
+  finished ones first, yielding if none), copies in and notifies.
+  `:stats` counts frames and bytes.
+- Polled, no interrupts: the stack's receive task calls `recv-frame!`.
+  The device's interrupt is there (`irq-wait!`) when latency matters.
+
+`scripts/net-smoke.beer` ARPs for 10.0.2.2 and sends ten ICMP echoes:
+~430 µs round trip on both boards (mostly slirp's own time).
 
 ### TCP/IP stack
 
@@ -142,6 +175,6 @@ source as the reference (and what the docs show):
 ## Order
 
 1. ESP-AT over UART (gets the machine online with the least code).
-2. virtio-net + a beerlang stack (ARP/ICMP/UDP first) under QEMU. Now
-   the likely first step, since development happens in QEMU.
+2. virtio-net (done) + a beerlang stack (ARP/ICMP/UDP first) under QEMU.
+   Now the likely first step, since development happens in QEMU.
 3. TCP in that stack, then ESP-Hosted / on-board MACs on real hardware.

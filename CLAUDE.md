@@ -58,6 +58,8 @@ beeros/
 │   ├── pkg.beer       ← beer.pkg: /pkg tars on *load-path*, run/exec/resource
 │   ├── input.beer     ← beer.input: event queue, held keys, key->char
 │   ├── virtio_input.beer ← beer.virtio-input: keyboard/mouse/tablet driver
+│   ├── net.beer       ← beer.net: frame-interface registry (docs/network.md)
+│   ├── virtio_net.beer ← beer.virtio-net: virtio-net driver, eth0...
 │   ├── tty.beer       ← beer.tty: ttys (keystroke source + ANSI sink); serial tty
 │   ├── lineedit.beer  ← beer.lineedit: REPL line editor (history, completion)
 │   └── gfx.beer       ← beerlang drawing library
@@ -69,6 +71,7 @@ beeros/
 │                         hello (sample), beermacs (editor, docs/beermacs.md), bounce (canvas demo)
 ├── scripts/qemu-drive.py ← scripted REPL + monitor/QMP input for QEMU tests
 ├── scripts/net-bench.beer ← network stack hot-path costs, host and QEMU
+├── scripts/net-smoke.beer ← ARP + ping over virtio-net (make run NET=1)
 └── Makefile
 ```
 
@@ -270,6 +273,16 @@ spawns one polling task each (they run while the REPL waits on the UART).
 `scripts/qemu-drive.py` (monitor `sendkey`/`mouse_move`, QMP
 `input-send-event`); `-monitor unix:` paths in the scratchpad are too long
 for macOS, hence TCP.
+
+## Network (`beer.net`)
+
+Design, measurements and plan: `docs/network.md`. `beer.net` keeps
+frame interfaces (`{:name "eth0" :mac [...] :mtu 1500 :send-frame!
+:recv-frame!}`, ByteBuffers, copied in and out); `lib/virtio_net.beer`
+registers each virtio-net device at boot, polled, no offloads. `make run
+NET=1` attaches one on QEMU's user network (gateway 10.0.2.2).
+`beer.net.native/checksum` (`kernel/net_natives.c`) is the stack's one
+native. No TCP/IP stack yet.
 
 ## Console (`beer.tty`, `beer.lineedit`)
 

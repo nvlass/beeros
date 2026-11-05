@@ -14,6 +14,8 @@
 #include "pkg_beer_blob.h"
 #include "input_beer_blob.h"
 #include "virtio_input_beer_blob.h"
+#include "net_beer_blob.h"
+#include "virtio_net_beer_blob.h"
 #include "tty_beer_blob.h"
 #include "lineedit_beer_blob.h"
 
@@ -28,6 +30,8 @@ void beer_load_libraries(void) {
     LOAD(lib_pkg_beer,          "lib/pkg.beer",          "beer.pkg");          /* /pkg tars onto *load-path* */
     LOAD(lib_input_beer,        "lib/input.beer",        "beer.input");
     LOAD(lib_virtio_input_beer, "lib/virtio_input.beer", "beer.virtio-input"); /* starts input tasks */
+    LOAD(lib_net_beer,          "lib/net.beer",          "beer.net");
+    LOAD(lib_virtio_net_beer,   "lib/virtio_net.beer",   "beer.virtio-net");   /* registers eth0... */
     LOAD(lib_tty_beer,          "lib/tty.beer",          "beer.tty");
     LOAD(lib_lineedit_beer,     "lib/lineedit.beer",     "beer.lineedit");     /* the REPL reads through it */
 }

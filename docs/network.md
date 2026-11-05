@@ -3,7 +3,8 @@
 Status: frame interface and virtio-net driver done (`lib/net.beer`,
 `lib/virtio_net.beer`; ARP and ping to QEMU's slirp gateway work on
 virt-riscv and virt-armv7); one native (`beer.net.native/checksum`);
-measurements of a beerlang stack's hot paths. No stack yet.
+measurements of a beerlang stack's hot paths. Stack: receiver tasks and
+ARP (`lib/arp.beer`); IPv4 next.
 
 Two interfaces, because network hardware comes in two shapes: devices that
 run TCP/IP themselves (you ask them for connections) and devices that move
@@ -92,6 +93,42 @@ network: guest 10.0.2.15, gateway 10.0.2.2, DNS 10.0.2.3.
 
 `scripts/net-smoke.beer` ARPs for 10.0.2.2 and sends ten ICMP echoes:
 ~430 µs round trip on both boards (mostly slirp's own time).
+
+### Receiving and ARP
+
+`beer.net` also holds what every protocol shares:
+
+- **Addresses**: `(configure! "eth0" {:ip "10.0.2.15" :prefix 24
+  :gateway "10.0.2.2"})`, stored as integers (`ip`, `ip->string`,
+  `netmask`, `on-link?`). At boot `/etc/init.beer` applies `:net` from
+  `/etc/beeros.edn` (QEMU's user network there) to the interfaces that
+  exist and calls `start!`. DHCP later.
+- **Receivers**: `start!` spawns one task per interface (a generation
+  counter stops the old ones, as in beer.virtio-input). It takes a frame
+  into its own buffer, drops it unless it's addressed to the interface's
+  MAC or broadcast, and calls the handler for its EtherType
+  (`handle!`), then yields. Handlers run in the receiver task and must
+  copy out what they keep: the buffer is reused. A throwing handler is
+  counted, not fatal. `(stats "eth0")`: `:frames :not-ours :unknown
+  :errors :last-error`.
+- **Sending**: `(send-frame! dev dst-mac ethertype buf len)` writes the
+  Ethernet header into `buf[0..14)` (layers build their payload from
+  `eth-hdr` on, so nothing is copied) and pads to 60 bytes.
+
+`beer.arp` (`lib/arp.beer`) is the handler for 0x0806. It answers
+requests for our address, learns the sender of anything aimed at us
+(and refreshes entries it already has, RFC 826), ignores 0.0.0.0 probes;
+the cache (`entries`, `flush!`) keeps entries 5 minutes. `(resolve
+"eth0" "10.0.2.2")` answers from the cache or sends a request and waits
+(yielding) for the receiver to fill it in: 3 tries of 1 s, then nil.
+It runs in the caller's task, so a sender waiting for an address blocks
+only itself; IPv4 output will call it for the next hop (the gateway when
+the address is off-link).
+
+`scripts/net-arp.beer`, on both boards: slirp's ARP request for us
+answered (then 10 forwarded UDP datagrams arrive), the gateway resolved
+in ~2 ms, an absent host gives nil after 3 s, a cached lookup ~200 µs
+(most of it parsing the address string; pass integers on hot paths).
 
 ### TCP/IP stack
 

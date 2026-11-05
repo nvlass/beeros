@@ -1,0 +1,18 @@
+;; Test for beer.net's receivers and beer.arp on QEMU's user network, booted
+;; without a disk and with a UDP port forward:
+;;   -netdev user,id=net0,hostfwd=udp:127.0.0.1:5555-:5555
+;;   -device virtio-net-device,netdev=net0
+;; Feed it through scripts/qemu-drive.py like scripts/net-smoke.beer. Between
+;; ADDR and AFTER-UDP, send a few datagrams from the host to 127.0.0.1:5555:
+;; slirp has to ARP for 10.0.2.15 first, so IPv4 frames counted as :unknown
+;; (no IPv4 handler yet) mean our reply got through. Expected (both boards):
+;;   AFTER-UDP {:frames 11 :unknown 10} {10.0.2.2 52:55:0a:00:02:02}
+;;   RESOLVE-GW ~2 ms, RESOLVE-NONE nil after 3 s, RESOLVE-CACHED ~200 us
+(beer.net/up! "eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2"})
+(println "ADDR" (beer.net/ip->string (:ip (beer.net/addr "eth0"))) (beer.net/on-link? "eth0" (beer.net/ip "10.0.2.3")) (beer.net/on-link? "eth0" (beer.net/ip "8.8.8.8")))
+(println "AFTER-UDP" (beer.net/stats "eth0") (beer.arp/entries))
+(beer.arp/flush!)
+(let [t0 (nano-time) m (beer.arp/resolve "eth0" "10.0.2.2")] (println "RESOLVE-GW" (when m (beer.net/mac->string m)) (quot (- (nano-time) t0) 1000) "us"))
+(let [t0 (nano-time) m (beer.arp/resolve "eth0" "10.0.2.99")] (println "RESOLVE-NONE" m (quot (- (nano-time) t0) 1000000) "ms"))
+(let [t0 (nano-time) m (beer.arp/resolve "eth0" "10.0.2.2")] (println "RESOLVE-CACHED" (quot (- (nano-time) t0) 1000) "us"))
+(println "FINAL" (beer.net/stats "eth0") (beer.arp/entries) ((:stats (beer.net/device "eth0"))))

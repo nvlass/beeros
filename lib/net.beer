@@ -5,11 +5,19 @@
 ;;    :send-frame! (fn [buf off len] ...)    ; ByteBuffer -> wire, nil or throws
 ;;    :recv-frame! (fn [buf off] ...)}       ; wire -> buf at off: length, or nil
 ;;
-;; Drivers only build these maps; the stack above uses the map.
+;; Drivers only build these maps. On top: interface addresses, one receiver
+;; task per interface, and handlers by EtherType (beer.arp, then IPv4).
 
 (ns beer.net)
 
 (def frame-max 1514)   ; Ethernet header + 1500-byte MTU, no FCS
+(def frame-min 60)     ; shorter frames are padded with zeros
+(def eth-hdr   14)     ; dst mac, src mac, EtherType; payloads start here
+
+(def eth-ipv4 0x0800)
+(def eth-arp  0x0806)
+
+(def broadcast [255 255 255 255 255 255])
 
 ;; ── registry ──────────────────────────────────────────────────────────────
 
@@ -23,7 +31,8 @@
 
 (defn devices [] (keys @registry))
 
-;; ── helpers ───────────────────────────────────────────────────────────────
+;; ── MACs and IPv4 addresses ───────────────────────────────────────────────
+;; MACs are vectors of six bytes; IPv4 addresses are 32-bit integers.
 
 (def hex-digits "0123456789abcdef")
 
@@ -35,3 +44,134 @@
   "\"52:54:00:12:34:56\" for a MAC as a vector of six bytes."
   [mac]
   (reduce (fn [s b] (if (= s "") (hex2 b) (str s ":" (hex2 b)))) "" mac))
+
+(defn put-mac! [buf off mac]
+  (doseq [i (range 6)] (beer.bytes/u8! buf (+ off i) (nth mac i))))
+
+(defn get-mac [buf off]
+  (vec (map (fn [i] (beer.bytes/u8 buf (+ off i))) (range 6))))
+
+(defn ip
+  "An IPv4 address as an integer, from \"10.0.2.15\" (integers pass through)."
+  [a]
+  (if (number? a)
+    a
+    (loop [i 0 part 0 acc 0]
+      (if (= i (count a))
+        (+ (* acc 256) part)
+        (let [c (subs a i (inc i))]
+          (if (= c ".")
+            (recur (inc i) 0 (+ (* acc 256) part))
+            (recur (inc i) (+ (* part 10) (read-string c)) acc)))))))
+
+(defn ip->string [n]
+  (str (bit-and (bit-shift-right n 24) 255) "." (bit-and (bit-shift-right n 16) 255) "."
+       (bit-and (bit-shift-right n 8) 255) "." (bit-and n 255)))
+
+(defn netmask [prefix]
+  (bit-and 0xFFFFFFFF (bit-shift-left 0xFFFFFFFF (- 32 prefix))))
+
+;; ── interface addresses ───────────────────────────────────────────────────
+
+(beer.reload/defonce addrs (atom {}))   ; name -> {:ip :prefix :gateway}, integers
+
+(defn configure!
+  "Give interface name an address: {:ip \"10.0.2.15\" :prefix 24 :gateway \"10.0.2.2\"}."
+  [name opts]
+  (let [a {:ip      (ip (:ip opts))
+           :prefix  (get opts :prefix 24)
+           :gateway (when (:gateway opts) (ip (:gateway opts)))}]
+    (swap! addrs assoc name a)
+    a))
+
+(defn addr [name] (get @addrs name))
+
+(defn on-link?
+  "Is ip on interface name's subnet?"
+  [name ip]
+  (let [a (addr name)
+        m (netmask (:prefix a))]
+    (= (bit-and ip m) (bit-and (:ip a) m))))
+
+;; ── sending ───────────────────────────────────────────────────────────────
+
+(defn send-frame!
+  "Fill in the Ethernet header of buf (its payload already at eth-hdr) and
+  send len bytes on dev. Pads short frames to frame-min."
+  [dev dst ethertype buf len]
+  (put-mac! buf 0 dst)
+  (put-mac! buf 6 (:mac dev))
+  (beer.bytes/u16be! buf 12 ethertype)
+  (let [n (max len frame-min)]
+    (when (< len n) (beer.bytes/fill! buf len (- n len) 0))
+    ((:send-frame! dev) buf 0 n)))
+
+;; ── receiving ─────────────────────────────────────────────────────────────
+
+(beer.reload/defonce handlers (atom {}))   ; EtherType -> (fn [dev buf len])
+(beer.reload/defonce counters (atom {}))   ; name -> {:frames :not-ours :unknown :errors :last-error}
+
+(defn handle!
+  "Call (f dev buf len) for every frame of ethertype; buf is the receiver's
+  and is reused for the next frame, so copy out anything kept."
+  [ethertype f]
+  (swap! handlers assoc ethertype f)
+  ethertype)
+
+(defn stats [name] (get @counters name))
+
+(defn count! [name k]
+  (swap! counters (fn [c] (let [m (get c name {})] (assoc c name (assoc m k (inc (get m k 0))))))))
+
+(defn mac-hi [mac] (+ (* 256 (nth mac 0)) (nth mac 1)))
+(defn mac-lo [mac] (reduce (fn [acc b] (+ (* acc 256) b)) 0 (drop 2 mac)))
+
+(defn dispatch! [dev buf n]
+  (let [f (get @handlers (beer.bytes/u16be buf 12))]
+    (if f
+      (try (f dev buf n)
+           (catch e
+             (count! (:name dev) :errors)
+             (swap! counters assoc-in [(:name dev) :last-error] e)))
+      (count! (:name dev) :unknown))))
+
+;; Each start! begins a generation; older receivers see it and exit.
+(beer.reload/defonce generation (atom 0))
+
+(defn receiver
+  "Task body: take dev's frames, keep the ones sent to its MAC or to
+  broadcast, and hand them to their EtherType's handler."
+  [dev gen]
+  (let [buf (beer.bytes/alloc frame-max)
+        hi  (mac-hi (:mac dev))
+        lo  (mac-lo (:mac dev))
+        nm  (:name dev)]
+    (loop []
+      (when (= @generation gen)
+        (let [n ((:recv-frame! dev) buf 0)]
+          (when n
+            (count! nm :frames)
+            (let [h (beer.bytes/u16be buf 0)
+                  l (beer.bytes/u32be buf 2)]
+              (if (or (and (= h hi) (= l lo)) (and (= h 0xFFFF) (= l 0xFFFFFFFF)))
+                (dispatch! dev buf n)
+                (count! nm :not-ours)))))
+        (yield)
+        (recur)))))
+
+(defn start!
+  "Start one receiver task per interface (stopping any running ones)."
+  []
+  (let [gen (swap! generation inc)]
+    (doseq [nm (devices)] (spawn receiver (device nm) gen))
+    (devices)))
+
+(defn stop! []
+  (swap! generation inc)
+  nil)
+
+(defn up!
+  "Configure interface name (see configure!) and start the receivers."
+  [name opts]
+  (configure! name opts)
+  (start!))

@@ -18,6 +18,13 @@
   (try (beer.reload/ns! n)
        (catch e (println (str "[beeros] reload " n ": " (if (map? e) (:message e) (pr-str e)))))))
 
+;; Network interfaces: :net {"eth0" {:ip ... :prefix ... :gateway ...}}
+;; gives each present interface its address, then starts the receivers.
+(when (:net config)
+  (doseq [[nm opts] (:net config)]
+    (when (beer.net/device nm) (beer.net/configure! nm opts)))
+  (beer.net/start!))
+
 ;; A terminal REPL on the screen (graphics builds), next to the serial one.
 (defn gfx? [] (try (not (empty? (ns-publics 'beer.gfx))) (catch e false)))
 

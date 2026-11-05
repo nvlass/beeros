@@ -1,0 +1,99 @@
+;; beer.arp — ARP for IPv4 over Ethernet (RFC 826)
+;;
+;; Answers requests for our addresses, learns from requests and replies
+;; aimed at us, and resolves addresses for the IPv4 layer. Needs the
+;; receiver tasks running (beer.net/start!): resolve waits for them to
+;; fill the cache.
+
+(ns beer.arp)
+
+(def op-request 1)
+(def op-reply   2)
+(def arp-len    28)                     ; payload after the Ethernet header
+(def ttl-ns     (* 300 1000000000))     ; cache entries live 5 minutes
+(def tries      3)
+(def wait-ns    1000000000)             ; per try
+
+(def zero-mac [0 0 0 0 0 0])
+
+(beer.reload/defonce cache (atom {}))   ; ip -> {:mac [...] :dev name :at nano-time}
+
+(defn lookup
+  "The MAC cached for ip (an integer), or nil."
+  [ip]
+  (let [e (get @cache ip)]
+    (when (and e (< (- (nano-time) (:at e)) ttl-ns)) (:mac e))))
+
+(defn learn! [dev ip mac]
+  (swap! cache assoc ip {:mac mac :dev (:name dev) :at (nano-time)}))
+
+(defn entries
+  "The cache as {\"10.0.2.2\" \"52:55:0a:00:02:02\"} (live entries only)."
+  []
+  (reduce (fn [m ip] (let [mac (lookup ip)]
+                       (if mac (assoc m (beer.net/ip->string ip) (beer.net/mac->string mac)) m)))
+          {} (keys @cache)))
+
+(defn flush! [] (reset! cache {}) nil)
+
+;; ── packets ───────────────────────────────────────────────────────────────
+
+(defn send-arp! [dev op dst-mac tha tpa]
+  (let [a (beer.net/addr (:name dev))
+        b (beer.bytes/alloc beer.net/frame-min)
+        o beer.net/eth-hdr]
+    (when (nil? a) (throw (ex-info (str (:name dev) ": no address (beer.net/configure!)") {})))
+    (beer.bytes/u16be! b o 1)                       ; hardware: Ethernet
+    (beer.bytes/u16be! b (+ o 2) beer.net/eth-ipv4)
+    (beer.bytes/u8! b (+ o 4) 6)
+    (beer.bytes/u8! b (+ o 5) 4)
+    (beer.bytes/u16be! b (+ o 6) op)
+    (beer.net/put-mac! b (+ o 8) (:mac dev))
+    (beer.bytes/u32be! b (+ o 14) (:ip a))
+    (beer.net/put-mac! b (+ o 18) tha)
+    (beer.bytes/u32be! b (+ o 24) tpa)
+    (beer.net/send-frame! dev dst-mac beer.net/eth-arp b (+ o arp-len))))
+
+(defn input!
+  "beer.net handler for EtherType 0x0806."
+  [dev buf n]
+  (let [o beer.net/eth-hdr]
+    (when (and (>= n (+ o arp-len))
+               (= (beer.bytes/u16be buf o) 1)
+               (= (beer.bytes/u16be buf (+ o 2)) beer.net/eth-ipv4)
+               (= (beer.bytes/u8 buf (+ o 4)) 6)
+               (= (beer.bytes/u8 buf (+ o 5)) 4))
+      (let [op  (beer.bytes/u16be buf (+ o 6))
+            sha (beer.net/get-mac buf (+ o 8))
+            spa (beer.bytes/u32be buf (+ o 14))
+            tpa (beer.bytes/u32be buf (+ o 24))
+            me  (:ip (beer.net/addr (:name dev)))
+            for-me? (and me (= tpa me))]
+        (when (not= spa 0)                          ; 0.0.0.0: someone probing
+          (when (or for-me? (get @cache spa)) (learn! dev spa sha))
+          (when (and for-me? (= op op-request))
+            (send-arp! dev op-reply sha sha spa)))))))
+
+(defn request! [dev ip]
+  (send-arp! dev op-request beer.net/broadcast zero-mac ip))
+
+(defn wait-for [ip deadline]
+  (loop []
+    (or (lookup ip)
+        (when (< (nano-time) deadline) (yield) (recur)))))
+
+(defn resolve
+  "The MAC for ip (\"10.0.2.2\" or an integer) on interface name: from the
+  cache, or by asking (tries times, waiting wait-ns each). nil if nobody
+  answers."
+  [name ip]
+  (let [ip  (beer.net/ip ip)
+        dev (beer.net/device name)]
+    (or (lookup ip)
+        (loop [t tries]
+          (when (> t 0)
+            (request! dev ip)
+            (or (wait-for ip (+ (nano-time) wait-ns))
+                (recur (dec t))))))))
+
+(beer.net/handle! beer.net/eth-arp input!)

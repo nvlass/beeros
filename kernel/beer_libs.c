@@ -20,6 +20,7 @@
 #include "checksum_beer_blob.h"
 #include "ipv4_beer_blob.h"
 #include "icmp_beer_blob.h"
+#include "udp_beer_blob.h"
 #include "tty_beer_blob.h"
 #include "lineedit_beer_blob.h"
 
@@ -40,6 +41,7 @@ void beer_load_libraries(void) {
     LOAD(lib_checksum_beer,     "lib/checksum.beer",     "beer.net.checksum");
     LOAD(lib_ipv4_beer,         "lib/ipv4.beer",         "beer.ipv4");
     LOAD(lib_icmp_beer,         "lib/icmp.beer",         "beer.icmp");
+    LOAD(lib_udp_beer,          "lib/udp.beer",          "beer.udp");
     LOAD(lib_tty_beer,          "lib/tty.beer",          "beer.tty");
     LOAD(lib_lineedit_beer,     "lib/lineedit.beer",     "beer.lineedit");     /* the REPL reads through it */
 }

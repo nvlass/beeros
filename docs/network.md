@@ -4,8 +4,8 @@ Status: frame interface and virtio-net driver done (`lib/net.beer`,
 `lib/virtio_net.beer`; ARP and ping to QEMU's slirp gateway work on
 virt-riscv and virt-armv7); one native (`beer.net.native/checksum`);
 measurements of a beerlang stack's hot paths. Stack: receiver tasks,
-ARP, IPv4 and ICMP echo (`lib/arp.beer`, `ipv4.beer`, `icmp.beer`,
-`checksum.beer`); UDP next.
+ARP, IPv4, ICMP echo and UDP sockets (`lib/arp.beer`, `ipv4.beer`,
+`icmp.beer`, `udp.beer`, `checksum.beer`); TCP next.
 
 Two interfaces, because network hardware comes in two shapes: devices that
 run TCP/IP themselves (you ask them for connections) and devices that move
@@ -177,6 +177,42 @@ writing, the receiver's dispatch and its stats. That's the next place
 to look when throughput matters; small packets are bound by per-packet
 work, as measured.
 
+### UDP
+
+`beer.udp` (`lib/udp.beer`), the handler for protocol 17. A socket is a
+bound port and a channel of datagrams:
+
+```clojure
+(def s (beer.udp/open))                      ; ephemeral port (49152 up); (open 5555) to bind
+(beer.udp/send! s "10.0.2.2" 6000 "hello")   ; string or ByteBuffer (or buf off len)
+(beer.udp/recv! s 3000)                      ; {:from ip :port p :data ByteBuffer}, nil on timeout
+(beer.udp/close! s)
+```
+
+- Input checks lengths and the checksum (0 means the sender sent none),
+  copies the payload out of the frame buffer (`slice`) and `offer!`s
+  it to the socket's channel (32 deep); when it's full the datagram is
+  dropped and counted (`:dropped` on the socket, `:udp-dropped`). No
+  socket: `:udp-no-port` and an ICMP port unreachable back to the sender
+  (`beer.icmp/port-unreachable!`).
+- Output always fills in the checksum (pseudo-header through
+  `beer.ipv4/source`, the address on dst's route), up to 1472 bytes.
+- `recv!` waits on the channel, or polls and yields until a timeout:
+  beerlang has no timeout channel. `close!` closes the channel, so a
+  task blocked in `recv!` gets nil and can stop.
+- `(echo-server! port)` echoes in its own task; close its socket to stop.
+
+`scripts/net-udp.beer` with `scripts/udp-peer.py` on the host (slirp
+forwards host 127.0.0.1:5555/5556 to the guest; the guest reaches the
+host's 127.0.0.1 as 10.0.2.2), same on both boards: echoes of 5, 1000
+and 1472 bytes come back intact (~1.5 ms, the first ~10 ms with slirp's
+ARP); a datagram to 10.0.2.2:6000 reaches the host and the reply
+arrives on the ephemeral port; port 5556 answers port unreachable; on
+the fake interface a good and a checksum-less datagram are delivered, a
+bad one dropped, and 40 into a 32-deep queue drop 8. slirp drops a
+datagram whose ARP request for the guest goes unanswered for ~1 s, so
+the host side must start after the interface is up (as on a real LAN).
+
 ### TCP/IP stack
 
 Needed only for the frame interface. Options: lwIP in C behind natives
@@ -260,6 +296,6 @@ source as the reference (and what the docs show):
 ## Order
 
 1. ESP-AT over UART (gets the machine online with the least code).
-2. virtio-net (done) + a beerlang stack (ARP/ICMP/UDP first) under QEMU.
+2. virtio-net + a beerlang stack (ARP/ICMP/UDP first) under QEMU: done.
    Now the likely first step, since development happens in QEMU.
 3. TCP in that stack, then ESP-Hosted / on-board MACs on real hardware.

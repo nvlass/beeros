@@ -113,6 +113,11 @@
           gw    [gw (:gateway (beer.net/addr gw))]
           :else (throw (ex-info (str "no route to " (beer.net/ip->string dst)) {:dst dst})))))
 
+(defn source
+  "Our address on the interface that dst is routed through."
+  [dst]
+  (:ip (beer.net/addr (first (route (beer.net/ip dst))))))
+
 (defn transmit! [dev mac dst protocol buf len]
   (when (> (+ hdr-min len) (:mtu dev))
     (throw (ex-info "ipv4: payload too big (no fragmentation)" {:len len})))

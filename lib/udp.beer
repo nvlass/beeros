@@ -1,0 +1,123 @@
+;; beer.udp — UDP (RFC 768) sockets over beer.ipv4
+;;
+;; A socket is a bound port with a channel of received datagrams:
+;;   (def s (beer.udp/open 5555))          ; 0 picks an ephemeral port
+;;   (beer.udp/recv! s)                    ; {:from ip :port p :data ByteBuffer}
+;;   (beer.udp/send! s "10.0.2.2" 6000 "hi")
+;;   (beer.udp/close! s)
+;; Datagrams are copied out of the frame buffer; when a socket's queue is
+;; full new ones are dropped (counted). One without a socket gets an ICMP
+;; port unreachable.
+
+(ns beer.udp)
+
+(def hdr        8)       ; source port, destination port, length, checksum
+(def queue-max  32)
+(def ephemeral  49152)   ; first port open picks for port 0
+(def max-data   (- 1500 20 hdr))
+
+(beer.reload/defonce sockets (atom {}))   ; port -> socket
+(beer.reload/defonce next-ephemeral (atom ephemeral))
+
+;; ── sockets ───────────────────────────────────────────────────────────────
+
+(defn free-port []
+  (loop [n 0]
+    (let [p (swap! next-ephemeral (fn [p] (if (>= p 65535) ephemeral (inc p))))]
+      (cond (not (contains? @sockets p)) p
+            (> n 16384) (throw (ex-info "udp: no free port" {}))
+            :else (recur (inc n))))))
+
+(defn open
+  "A socket bound to port (0 or no argument: an ephemeral one)."
+  ([] (open 0))
+  ([port]
+   (let [p (if (= port 0) (free-port) port)]
+     (when (contains? @sockets p) (throw (ex-info (str "udp: port " p " in use") {:port p})))
+     (let [s {:port p :ch (chan queue-max) :dropped (atom 0)}]
+       (swap! sockets assoc p s)
+       s))))
+
+(defn close! [s]
+  (swap! sockets dissoc (:port s))
+  (beer.core/close! (:ch s))
+  nil)
+
+(defn recv!
+  "The next datagram {:from ip :port p :data ByteBuffer}; waits for one,
+  or up to timeout-ms (then nil). nil once the socket is closed."
+  ([s] (<! (:ch s)))
+  ([s timeout-ms]
+   (let [deadline (+ (nano-time) (* timeout-ms 1000000))]
+     (loop []
+       (or (poll! (:ch s))
+           (when (< (nano-time) deadline) (yield) (recur)))))))
+
+(defn as-bytes [data]
+  (if (string? data) (beer.bytes/from-string data) data))
+
+(defn send!
+  "Send data (a string or ByteBuffer; or len bytes of buf from off) from
+  socket s to host:port."
+  ([s host port data]
+   (let [b (as-bytes data)] (send! s host port b 0 (beer.bytes/capacity b))))
+  ([s host port buf off n]
+   (when (> n max-data) (throw (ex-info "udp: datagram too big" {:len n})))
+   (let [dst (beer.net/ip host)
+         out (beer.bytes/alloc beer.net/frame-max)
+         o   beer.ipv4/data-off
+         len (+ hdr n)]
+     (beer.bytes/u16be! out o (:port s))
+     (beer.bytes/u16be! out (+ o 2) port)
+     (beer.bytes/u16be! out (+ o 4) len)
+     (beer.bytes/u16be! out (+ o 6) 0)
+     (beer.bytes/copy! out (+ o hdr) buf off n)
+     (let [c (beer.net.checksum/checksum out o len
+               (beer.ipv4/pseudo-sum (beer.ipv4/source dst) dst beer.ipv4/proto-udp len))]
+       (beer.bytes/u16be! out (+ o 6) (if (= c 0) 0xFFFF c)))   ; 0 means "no checksum"
+     (beer.ipv4/send! dst beer.ipv4/proto-udp out len))))
+
+;; ── input ─────────────────────────────────────────────────────────────────
+
+(defn input!
+  "beer.ipv4 handler for protocol 17."
+  [dev buf]
+  (let [off  (beer.ipv4/payload-off buf)
+        plen (beer.ipv4/payload-len buf)
+        nm   (:name dev)
+        ulen (when (>= plen hdr) (beer.bytes/u16be buf (+ off 4)))]
+    (cond
+      (or (nil? ulen) (< ulen hdr) (> ulen plen))
+      (beer.net/count! nm :udp-malformed)
+      (and (not= 0 (beer.bytes/u16be buf (+ off 6)))
+           (not= 0 (beer.net.checksum/checksum buf off ulen
+                     (beer.ipv4/pseudo-sum (beer.ipv4/src buf) (beer.ipv4/dst buf)
+                                           beer.ipv4/proto-udp ulen))))
+      (beer.net/count! nm :udp-bad-checksum)
+      :else
+      (let [s (get @sockets (beer.bytes/u16be buf (+ off 2)))]
+        (if (nil? s)
+          (do (beer.net/count! nm :udp-no-port)
+              (beer.icmp/port-unreachable! dev buf))
+          (let [d {:from (beer.ipv4/src buf)
+                   :port (beer.bytes/u16be buf off)
+                   :data (beer.bytes/slice buf (+ off hdr) (- ulen hdr))}]
+            (beer.net/count! nm :udp-in)
+            (when (not (offer! (:ch s) d))
+              (swap! (:dropped s) inc)
+              (beer.net/count! nm :udp-dropped))))))))
+
+(defn echo-server!
+  "Send every datagram arriving on port back to its sender, in a task of
+  its own; (close! the-socket) stops it. Returns the socket."
+  [port]
+  (let [s (open port)]
+    (spawn (fn []
+             (loop []
+               (let [d (recv! s)]
+                 (when d
+                   (send! s (:from d) (:port d) (:data d))
+                   (recur))))))
+    s))
+
+(beer.ipv4/handle! beer.ipv4/proto-udp input!)

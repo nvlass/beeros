@@ -1,0 +1,47 @@
+;; Test for beer.udp, no disk, with scripts/udp-peer.py on the host:
+;;   -netdev user,id=net0,hostfwd=udp:127.0.0.1:5555-:5555,hostfwd=udp:127.0.0.1:5556-:5556
+;; Start udp-peer.py with a delay that lands after ECHO-UP (it then tests the
+;; echo server and port 5556) and before the send to 10.0.2.2:6000: with
+;; qemu-drive.py started at the same time, 14 s on virt-riscv ("r" lines),
+;; 19 s on virt-armv7 ("k" lines). Fed like the other
+;; net-*.beer scripts. The checksum and queue tests use a fake interface.
+(beer.net/up! "eth0" {:ip "10.0.2.15" :prefix 24 :gateway "10.0.2.2"})
+(def echo (beer.udp/echo-server! 5555))
+(println "ECHO-UP" (:port echo))
+(def s (beer.udp/open))
+(println "EPHEMERAL" (:port s))
+(beer.udp/send! s "10.0.2.2" 6000 "hello from beeros")
+(let [d (beer.udp/recv! s 3000)]
+  (println "GUEST-GOT" (when d (beer.bytes/->string (:data d)))
+           (when d (beer.net/ip->string (:from d))) (when d (:port d))))
+(println "GUEST-TIMEOUT" (beer.udp/recv! s 500))
+(println "IN-USE" (try (beer.udp/open 5555) (catch e (:message e))))
+(def captured (atom nil))
+(beer.net/register-device!
+  {:name "test0" :mac [2 0 0 0 0 1] :mtu 1500 :recv-frame! (fn [b o] nil)
+   :send-frame! (fn [b o l] (reset! captured (beer.bytes/slice b o l)))})
+(beer.net/configure! "test0" {:ip "192.168.7.1" :prefix 24})
+(def t (beer.udp/open 7000))
+(def peer (beer.net/ip "192.168.7.2"))
+(def me (beer.net/ip "192.168.7.1"))
+(defn dgram! [csum-fix data]
+  (let [b (beer.bytes/alloc 1514) n (count data) len (+ 8 n)]
+    (beer.net/put-mac! b 0 [2 0 0 0 0 1]) (beer.net/put-mac! b 6 [2 0 0 0 0 2])
+    (beer.bytes/u16be! b 12 2048)
+    (beer.bytes/u16be! b 34 4242) (beer.bytes/u16be! b 36 7000) (beer.bytes/u16be! b 38 len)
+    (beer.bytes/copy! b 42 (beer.bytes/from-string data) 0 n)
+    (beer.bytes/u16be! b 40 (csum-fix (beer.net.checksum/checksum b 34 len
+                                        (beer.ipv4/pseudo-sum peer me 17 len))))
+    (beer.ipv4/write-header! b peer me 17 len)
+    (beer.net/dispatch! (beer.net/device "test0") b (+ 42 n))))
+(dgram! (fn [c] c) "good")
+(dgram! (fn [c] 0) "no checksum")
+(dgram! (fn [c] (bit-xor c 1)) "bad")
+(println "FAKE" (beer.bytes/->string (:data (beer.udp/recv! t 100)))
+         (beer.bytes/->string (:data (beer.udp/recv! t 100))) (beer.udp/recv! t 100))
+(doseq [i (range 40)] (dgram! (fn [c] c) "flood"))
+(println "QUEUE" @(:dropped t) (count (filter (fn [d] d) (map (fn [i] (beer.udp/recv! t 10)) (range 40)))))
+(println "TEST0" (beer.net/stats "test0"))
+(println "STATS" (beer.net/stats "eth0") ((:stats (beer.net/device "eth0"))))
+(beer.udp/close! echo)
+(println "CLOSED" (keys @beer.udp/sockets))

@@ -1,6 +1,7 @@
 ;; beer.icmp — ICMP echo (RFC 792): answer pings, and ping
 ;;
-;; Other ICMP messages (unreachable, time exceeded) are counted and dropped.
+;; Other ICMP messages (unreachable, time exceeded) are counted and dropped;
+;; port-unreachable! sends one, for beer.udp.
 
 (ns beer.icmp)
 
@@ -37,6 +38,23 @@
       (swap! replies assoc (beer.bytes/u16be buf (+ off 6)) (nano-time))
       :else
       (beer.net/count! nm :icmp-other))))
+
+(def dest-unreachable 3)
+(def code-port        3)
+
+(defn port-unreachable!
+  "From a handler: tell the sender of the packet in buf that nothing
+  listens on its port (the IP header and 8 bytes of payload go back)."
+  [dev buf]
+  (let [quoted (min (+ (beer.ipv4/hdr-len buf) 8) (beer.ipv4/total-len buf))
+        out    (beer.bytes/alloc beer.net/frame-max)
+        o      beer.ipv4/data-off
+        len    (+ hdr quoted)]
+    (beer.bytes/u8! out o dest-unreachable)
+    (beer.bytes/u8! out (+ o 1) code-port)
+    (beer.bytes/copy! out (+ o hdr) buf beer.ipv4/h quoted)
+    (beer.bytes/u16be! out (+ o 2) (beer.net.checksum/checksum out o len))
+    (beer.ipv4/reply! dev buf out beer.ipv4/proto-icmp len)))
 
 (defn echo!
   "Send one echo request to dst; the round trip in microseconds, or nil

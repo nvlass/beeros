@@ -105,7 +105,7 @@
           :mv!        ram-mv!}})
 
 ;; Filesystem types by :type; libraries add their own (beer.srv's /srv)
-(beer.reload/defonce types (atom {}))
+(defonce types (atom {}))
 (swap! types merge builtin-types)
 
 (defn register-type!
@@ -118,7 +118,7 @@
 
 (defn impls [] @types)
 
-(beer.reload/defonce mount-table (atom {}))
+(defonce mount-table (atom {}))
 
 (defn normalize-mount-point [p]
   (if (and (not= p "/") (beer.string/ends-with? p "/"))
@@ -167,7 +167,7 @@
 ;; entry hello/core.beer of /pkg/hello.tar (packages, docs/packages.md).
 ;; Read-only; an archive is read once and kept until its inode changes.
 
-(beer.reload/defonce tar-cache (atom {}))   ; tar path -> {:key :bytes :index}
+(defonce tar-cache (atom {}))   ; tar path -> {:key :bytes :index}
 
 (defn tar-file? [path]
   (and (beer.string/ends-with? path ".tar")

@@ -37,7 +37,7 @@
 (defn payload-off [b] (+ h (hdr-len b)))
 (defn payload-len [b] (- (total-len b) (hdr-len b)))
 
-(beer.reload/defonce next-id (atom 0))
+(defonce next-id (atom 0))
 
 (defn write-header!
   "A 20-byte header at h for len bytes of payload, checksum included."
@@ -63,7 +63,7 @@
 
 ;; ── input ─────────────────────────────────────────────────────────────────
 
-(beer.reload/defonce handlers (atom {}))   ; protocol -> (fn [dev buf])
+(defonce handlers (atom {}))   ; protocol -> (fn [dev buf])
 
 (defn handle!
   "Call (f dev buf) for every packet of protocol; read it with the

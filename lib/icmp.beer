@@ -12,8 +12,8 @@
 (def ping-data    56)       ; payload bytes, as ping(8)
 (def wait-ns      1000000000)
 
-(beer.reload/defonce seq-no  (atom 0))
-(beer.reload/defonce replies (atom {}))   ; seq -> nano-time the reply arrived
+(defonce seq-no  (atom 0))
+(defonce replies (atom {}))   ; seq -> nano-time the reply arrived
 
 (defn input!
   "beer.ipv4 handler for protocol 1."

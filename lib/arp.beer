@@ -16,7 +16,7 @@
 
 (def zero-mac [0 0 0 0 0 0])
 
-(beer.reload/defonce cache (atom {}))   ; ip -> {:mac [...] :dev name :at nano-time}
+(defonce cache (atom {}))   ; ip -> {:mac [...] :dev name :at nano-time}
 
 (defn lookup
   "The MAC cached for ip (an integer), or nil."

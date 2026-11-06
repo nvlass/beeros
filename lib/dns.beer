@@ -18,8 +18,8 @@
 
 (def rcodes {0 :ok 1 :format-error 2 :server-failure 3 :no-such-name 4 :not-implemented 5 :refused})
 
-(beer.reload/defonce cache (atom {}))   ; name -> {:addrs [ip ...] :expires nano-time}
-(beer.reload/defonce next-id (atom (bit-and (nano-time) 0xFFFF)))
+(defonce cache (atom {}))   ; name -> {:addrs [ip ...] :expires nano-time}
+(defonce next-id (atom (bit-and (nano-time) 0xFFFF)))
 
 (defn servers
   "The DNS servers of the configured interfaces."

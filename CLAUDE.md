@@ -95,8 +95,8 @@ reloaded.
 
 **Reloading (`lib/reload.beer`, loaded right after core.beer).**
 `(beer.reload/ns! 'beer.wm)` re-runs a namespace's file. So that's safe,
-library state that must survive is defined with `(beer.reload/defonce
-x (atom ...))` and boot side effects (probing, mounting, spawning) are
+library state that must survive is defined with `(defonce x (atom
+...))` (beerlang's) and boot side effects (probing, mounting, spawning) are
 guarded with `(when (not (beer.reload/reloading?)) ...)` — keep doing
 both in new libraries. `on-reload!` registers hooks; `:reload [ns ...]`
 in `/etc/beeros.edn` reloads patched built-in libs at boot.

@@ -19,9 +19,9 @@
 (def enabled? true)
 (defn enable! [] (def enabled? true) true)
 
-(beer.reload/defonce history     (atom []))
+(defonce history     (atom []))
 (def history-max 500)
-(beer.reload/defonce kill-ring   (atom []))     ; last killed text, as chars
+(defonce kill-ring   (atom []))     ; last killed text, as chars
 
 (def esc (str (char 27)))
 (def csi (str esc "["))

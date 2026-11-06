@@ -16,13 +16,13 @@ beerlang libs; beeros's own `beer.mem`/`beer.gfx`/`beer.tty`/
 
 ### Live patching: next steps
 
-Done (2026-10-20): `beer.reload` (`ns!`, `defonce`, `reloading?`,
+Done (2026-10-20): `beer.reload` (`ns!`, `reloading?`,
 `on-reload!`), state in the libraries kept across reloads, boot side
 effects guarded, built-in lib sources on the disk, `:reload` in
-`/etc/beeros.edn`, beermacs keymaps as vars. Next:
+`/etc/beeros.edn`, beermacs keymaps as vars; state uses beerlang's
+`defonce` (2026-11-06). Next:
 
 - beermacs `C-c C-k`: reload the buffer's namespace (save, then `ns!`).
-- `defonce` from beerlang instead of `beer.reload/defonce` (requested).
 - Hooks where an old fn value is held: none needed so far (the WM loop,
   renderers and the editor call by name), but watch for `spawn` of
   closures.

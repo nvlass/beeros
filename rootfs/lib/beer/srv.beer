@@ -19,7 +19,7 @@
 
 (ns beer.srv)
 
-(beer.reload/defonce registry (atom {}))      ; name -> channel
+(defonce registry (atom {}))      ; name -> channel
 
 (defn post!
   "Make channel ch reachable as name (and /srv/name); returns ch."

@@ -26,7 +26,7 @@
          (recur (+ i 2) (+ acc (beer.bytes/u16be buf i)))
          (fold (if (< even end) (+ acc (* 256 (beer.bytes/u8 buf even))) acc)))))))
 
-(beer.reload/defonce native? (atom (not (nil? (find-ns 'beer.net.native)))))
+(defonce native? (atom (not (nil? (find-ns 'beer.net.native)))))
 
 (defn use-native!
   "Use the C checksum (true) or checksum-pure (false); /etc/beeros.edn

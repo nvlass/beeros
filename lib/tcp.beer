@@ -42,10 +42,10 @@
 (def backlog      8)
 (def ephemeral    49152)
 
-(beer.reload/defonce conns (atom {}))       ; [lport rip rport] -> conn
-(beer.reload/defonce listeners (atom {}))   ; port -> listener
-(beer.reload/defonce next-ephemeral (atom ephemeral))
-(beer.reload/defonce iss-salt (atom 0))
+(defonce conns (atom {}))       ; [lport rip rport] -> conn
+(defonce listeners (atom {}))   ; port -> listener
+(defonce next-ephemeral (atom ephemeral))
+(defonce iss-salt (atom 0))
 
 ;; ── sequence numbers (mod 2^32) ───────────────────────────────────────────
 
@@ -515,8 +515,8 @@
                                  (when (and (:rto-at t) (> (nano-time) (:rto-at t)))
                                    (retransmit! c))))))))))
 
-(beer.reload/defonce generation (atom 0))
-(beer.reload/defonce timer-errors (atom 0))
+(defonce generation (atom 0))
+(defonce timer-errors (atom 0))
 
 (defn start-timer!
   "(Re)start the task that runs the retransmission and TIME-WAIT timers."

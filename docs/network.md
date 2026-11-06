@@ -373,7 +373,7 @@ source as the reference (and what the docs show):
 ```clojure
 ;; beer.net.checksum
 (defn checksum-pure [buf off len] ...)
-(beer.reload/defonce native? (atom (not (nil? (find-ns 'beer.net.native)))))
+(defonce native? (atom (not (nil? (find-ns 'beer.net.native)))))
 (defn checksum [buf off len init]
   (if @native? (beer.net.native/checksum buf off len init) (checksum-pure buf off len init)))
 (defn use-native! [on?] (reset! native? on?))

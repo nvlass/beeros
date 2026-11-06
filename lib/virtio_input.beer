@@ -165,7 +165,7 @@
 ;; ── attach ────────────────────────────────────────────────────────────────
 
 ;; Each attach! starts a new generation; older polling tasks see it and exit.
-(beer.reload/defonce generation (atom 0))
+(defonce generation (atom 0))
 
 (defn run-loop [d gen]
   (loop []

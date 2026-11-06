@@ -16,8 +16,8 @@
 (def ephemeral  49152)   ; first port open picks for port 0
 (def max-data   (- 1500 20 hdr))
 
-(beer.reload/defonce sockets (atom {}))   ; port -> socket
-(beer.reload/defonce next-ephemeral (atom ephemeral))
+(defonce sockets (atom {}))   ; port -> socket
+(defonce next-ephemeral (atom ephemeral))
 
 ;; ── sockets ───────────────────────────────────────────────────────────────
 

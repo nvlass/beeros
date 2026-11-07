@@ -14,3 +14,7 @@ uint64_t timer_read_us(void) {
     /* cnt / (freq / 1e6) — avoid float; freq always >= 1 MHz on this target */
     return cnt / (freq / 1000000ULL);
 }
+
+/* No timer interrupt yet (hal/irq.h): kernel/reactor.c's wait spins */
+void timer_arm_us(uint64_t us) { (void)us; }
+void timer_disarm(void) {}

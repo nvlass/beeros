@@ -39,6 +39,7 @@
 #include "scheduler.h"
 #include "vector.h"
 #include "irq.h"
+#include "mem_natives.h"
 #include "virtio_mmio.h"
 #include "blob_loader.h"
 
@@ -46,7 +47,7 @@
 #include "mem_beer_blob.h"
 
 /* ── IRQ dispatch table ─────────────────────────────────────────────────── */
-#define MAX_IRQS 128                    /* GIC: virtio-mmio SPIs reach ID 79 */
+#define MAX_IRQS MEM_MAX_IRQS            /* GIC: virtio-mmio SPIs reach ID 79 */
 static Value          irq_handlers[MAX_IRQS];
 /* Set by the trap handler. A byte each, so clearing one is a plain store
  * that can't lose another IRQ's bit set in between. */
@@ -55,6 +56,10 @@ static volatile uint8_t irq_pending[MAX_IRQS];
 /* Called by the board's interrupt handler (interrupt context) */
 void mem_irq_raise(uint32_t irq) {
     if (irq > 0 && irq < MAX_IRQS) irq_pending[irq] = 1;
+}
+
+int mem_irq_is_pending(uint32_t irq) {
+    return irq < MAX_IRQS && irq_pending[irq];
 }
 
 /* ── reg() helper — replicated from core.c (static there) ──────────────── */

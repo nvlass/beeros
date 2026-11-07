@@ -1,6 +1,7 @@
 #include "gic.h"
 #include "uart.h"
 #include "mem_natives.h"
+#include "timer.h"
 
 void gic_init(void) {
     GICD_CTLR = 1;
@@ -22,6 +23,7 @@ void gic_irq_dispatch(void) {
     uint32_t id  = iar & 0x3FF;
     if (id >= GIC_MAX_IRQ) return;        /* spurious: no EOI */
     if (id == UART_IRQ) uart_rx_isr();    /* console input: kernel/console.c */
-    mem_irq_raise(id);
+    if (id == TIMER_IRQ) timer_disarm();  /* it only ends a wfi: kernel/reactor.c */
+    else mem_irq_raise(id);
     GICC_EOIR = iar;
 }

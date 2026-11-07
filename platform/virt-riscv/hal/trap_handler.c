@@ -2,13 +2,15 @@
  *
  * An exception halts with a report; an external interrupt is claimed from
  * the PLIC and handed to the kernel (console input, or mem_irq_raise for
- * beer.mem/irq-wait!).
+ * beer.mem/irq-wait!); the machine timer interrupt only ends a wfi
+ * (kernel/reactor.c), so it is disarmed.
  */
 
 #include <stdint.h>
 
 #include "uart.h"
 #include "plic.h"
+#include "timer.h"
 #include "mem_natives.h"
 
 /* Saved by trap.S: x1-x31, then mepc and mcause */
@@ -30,6 +32,10 @@ void trap_handler(void) {
         uart_puts(" ra=0x"); put_hex(g_trap_frame[0]);
         uart_puts("\r\n");
         for (;;) __asm__ volatile("wfi");
+    }
+    if ((mcause & 0xFF) == 7) {           /* machine timer */
+        timer_disarm();
+        return;
     }
     uint32_t irq = plic_claim();
     if (irq == UART_IRQ) uart_rx_isr();   /* console input: kernel/console.c */

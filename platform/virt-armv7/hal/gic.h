@@ -1,7 +1,8 @@
 /* gic.h — ARM GICv2 for QEMU virt (arm)
  *
  * Distributor 0x08000000, CPU interface 0x08010000. Interrupt IDs: SGIs
- * 0-15, PPIs 16-31, SPIs from 32 (PL011 = 33, virtio-mmio slot n = 48+n).
+ * 0-15, PPIs 16-31 (the physical timer = 30), SPIs from 32 (PL011 = 33,
+ * virtio-mmio slot n = 48+n).
  *
  * Interrupt flow:
  *   irq_enable(id, priority)   — enable the source, routed to CPU 0
@@ -30,6 +31,7 @@
 #define GICC_EOIR  (*(volatile uint32_t*)(GICC_BASE + 0x010))
 
 #define GIC_MAX_IRQ 1020
+#define TIMER_IRQ   30          /* EL1 physical timer PPI (hal/timer.c) */
 
 /* Distributor and CPU interface on, all priorities let through. Called by
  * start.S before it unmasks IRQs. */

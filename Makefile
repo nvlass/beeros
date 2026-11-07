@@ -50,8 +50,9 @@ $(BEER_ROOT)/include/beerlang.h:
 	git submodule update --init $(BEER_ROOT)
 
 # beerlang's own source list and feature switches (docs/EMBEDDING.md
-# there): no fd readiness, so no reactor, sockets or subprocesses
-BEER_PLATFORM := none
+# there): tasks park on IRQs through kernel/reactor.c (the embedder's
+# reactor.h), whose idle wait is wfi; no sockets or subprocesses
+BEER_PLATFORM := embedder
 include $(BEER_ROOT)/beerlang.mk
 
 # ── platform + kernel sources ──────────────────────────────────────────
@@ -71,7 +72,8 @@ KERNEL_SRCS = \
 	kernel/blk_natives.c \
 	kernel/net_natives.c \
 	kernel/beer_libs.c \
-	kernel/console.c
+	kernel/console.c \
+	kernel/reactor.c
 
 # GFX_SRCS: the board's framebuffer driver (gfx_init_ramfb); QEMU's ramfb
 # by default, which needs the board's hal/fw_cfg.h

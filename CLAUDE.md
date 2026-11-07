@@ -11,10 +11,18 @@ Bare-metal OS layer for running the Beerlang REPL directly on embedded hardware 
 ## Architecture
 
 beerlang is built from its own `beerlang.mk` (sources, flags, feature
-switches; `beerlang/docs/EMBEDDING.md`) with `BEER_PLATFORM := none`: a
-stub I/O reactor, no `beer.tcp`/`beer.udp`/`beer.shell`. beeros adds only
-`kernel/repl_uart.c` (the REPL, instead of `src/repl/main.c`) and the libc
-stubs in `kernel/syscall_stubs.c` (`usleep`, `poll`, `_write`, ...). Rule
+switches; `beerlang/docs/EMBEDDING.md`) with `BEER_PLATFORM := embedder`:
+beerlang's fd-wait layer on beeros's `kernel/reactor.c` (beerlang's
+`include/reactor.h`), no `beer.tcp`/`beer.udp`/`beer.shell`. beeros adds
+`kernel/repl_uart.c` (the REPL, instead of `src/repl/main.c`), the reactor
+and the libc stubs in `kernel/syscall_stubs.c` (`usleep`, `poll`, `_write`,
+...). The reactor's "fds" are IRQs (`REACTOR_IRQ_FD(n)`,
+`kernel/reactor_fds.h`): ready while `mem_irq_raise` has the bit set, never
+cleared by the poll. When no task is ready the scheduler waits there: mask
+interrupts, check, arm the one-shot timer for its next timer
+(`timer_arm_us`: CLINT `mtimecmp` on virt-riscv, the EL1 physical timer,
+GIC PPI 30, on virt-armv7), `wfi`, unmask. The timer interrupt only ends
+the `wfi`. Rule
 from EMBEDDING.md: configure, don't patch — if a hook is missing, ask in
 beerlang's `TODO.md`.
 
@@ -46,6 +54,7 @@ beeros/
 │   ├── net_natives.h / .c    ← beer.net.native: checksum (docs/network.md)
 │   ├── beer_libs.h / .c      ← loads the pure-beerlang libs (BEER_LIBS in the Makefile)
 │   ├── console.h / .c        ← UART receive ring, interrupt keys, beer.tty natives
+│   ├── reactor.c / reactor_fds.h ← beerlang's reactor.h: tasks park on IRQs, idle wfi
 │   └── repl_uart.c            ← REPL entry; boots core.beer, mem, blk, then optional gfx
 ├── lib/
 │   ├── mem.beer       ← MMIO helpers + named MMIO constants

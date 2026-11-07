@@ -43,8 +43,8 @@ _start:
         csrw    mtvec, t0
 
         /* Enable M-mode external interrupts (PLIC) in mie. Not the timer:
-         * nothing programs mtimecmp, whose reset value 0 would keep MTIP
-         * set. mstatus.MIE is set last so interrupts only fire after mtvec
+         * mtimecmp's reset value 0 keeps MTIP set; timer_arm_us (hal/timer.c)
+         * sets MTIE once it has programmed mtimecmp. mstatus.MIE is set last so interrupts only fire after mtvec
          * is ready */
         li      t0, (1 << 11)              /* MEIE */
         csrs    mie, t0

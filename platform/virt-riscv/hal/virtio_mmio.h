@@ -6,5 +6,6 @@
 #define VIRTIO_MMIO_BASE    0x10001000UL
 #define VIRTIO_MMIO_STRIDE  0x1000UL
 #define VIRTIO_MMIO_SLOTS   8
+#define VIRTIO_MMIO_IRQ0    1     /* slot k: PLIC IRQ 1+k */
 
 #endif

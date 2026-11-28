@@ -43,6 +43,7 @@
                              beer.virtio/desc-write 0))
     (beer.virtio/publish! rx (range rx-qsize))
     {:base    base
+     :irq     (beer.virtio/irq base)
      :mac     (read-mac base (not= 0 (bit-and f0 f-mac)))
      :rx      rx
      :tx      tx

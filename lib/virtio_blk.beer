@@ -49,6 +49,7 @@
         q  (beer.virtio/setup-queue! base 0 qsize x-size)]
     (beer.virtio/driver-ok! base)
     {:base       base
+     :irq        (beer.virtio/irq base)
      :q          q
      :sectors    (capacity base)
      :read-only? (not= 0 (bit-and f0 f-blk-ro))

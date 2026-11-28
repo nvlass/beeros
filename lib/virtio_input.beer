@@ -95,6 +95,7 @@
                    (supports? base ev-rel) :mouse
                    :else                   :keyboard)
         info {:base     base
+              :irq      (beer.virtio/irq base)
               :kind     kind
               :product  (cfg-string base sel-id-name 0)
               :abs-max  (when (= kind :tablet) [(abs-max base abs-x) (abs-max base abs-y)])}

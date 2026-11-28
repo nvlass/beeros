@@ -10,6 +10,13 @@
 (def mmio-base   beer.mem/virtio-mmio-base)
 (def mmio-stride beer.mem/virtio-mmio-stride)
 (def mmio-slots  beer.mem/virtio-mmio-slots)
+(def mmio-irq0   beer.mem/virtio-mmio-irq0)
+
+(defn irq
+  "The interrupt number (for beer.mem/irq-enable!, irq-wait!) of the
+  virtio-mmio device at base."
+  [base]
+  (+ mmio-irq0 (quot (- base mmio-base) mmio-stride)))
 
 ;; ── virtio-mmio registers (virtio 1.x §4.2.2) ─────────────────────────────
 

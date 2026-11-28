@@ -306,6 +306,7 @@ void mem_register_natives(void) {
     def_value(ns, "virtio-mmio-base",   make_fixnum((int64_t)VIRTIO_MMIO_BASE));
     def_value(ns, "virtio-mmio-stride", make_fixnum((int64_t)VIRTIO_MMIO_STRIDE));
     def_value(ns, "virtio-mmio-slots",  make_fixnum(VIRTIO_MMIO_SLOTS));
+    def_value(ns, "virtio-mmio-irq0",   make_fixnum(VIRTIO_MMIO_IRQ0));
 }
 
 /* ── load embedded lib/mem.beer ─────────────────────────────────────────── */

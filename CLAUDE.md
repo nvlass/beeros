@@ -133,7 +133,7 @@ GICv2 on virt-armv7, a no-op stub on virt-aarch64); the board's trap handler
 calls `mem_irq_raise(irq)` (kernel/mem_natives.c, IDs below 128) for
 beer.mem/irq-wait!.
 Board constants reach the beerlang libs through `beer.mem/board` and
-`beer.mem/virtio-mmio-base`/`-stride`/`-slots` (from `hal/virtio_mmio.h`).
+`beer.mem/virtio-mmio-base`/`-stride`/`-slots`/`-irq0` (from `hal/virtio_mmio.h`; `beer.virtio/irq` gives a device's, and the drivers' device maps carry it as `:irq`).
 
 Each board also provides `board.mk` exporting `CROSS`, `ARCH_CFLAGS`, `QEMU`,
 `QEMU_MACHINE` (`-M ... -m ...`, also used by `run-gfx`), `QEMU_FLAGS`,

@@ -9,8 +9,9 @@
  * Interrupt model (cooperative):
  *   - the board's trap handler (e.g. virt-riscv hal/trap_handler.c) claims the IRQ and
  *     calls mem_irq_raise(), which sets its irq_pending flag
- *   - mem/irq-wait! spins (with memory barrier) until the bit appears, then
- *     clears it and returns; the beerlang caller dispatches the stored handler
+ *   - mem/irq-wait! parks the task on the IRQ (kernel/reactor.c) until the
+ *     bit appears, then clears it and returns; the caller dispatches the
+ *     stored handler
  *   - mem/irq-listen! (in lib/mem.beer) wraps irq-wait! + irq-handler + call
  *
  * DMA pattern:
@@ -42,6 +43,7 @@
 #include "mem_natives.h"
 #include "virtio_mmio.h"
 #include "blob_loader.h"
+#include "reactor_fds.h"
 
 /* Generated at build time: xxd -i lib/mem.beer > kernel/mem_beer_blob.h */
 #include "mem_beer_blob.h"
@@ -227,26 +229,24 @@ static Value native_mem_irq_pending(VM* vm, int argc, Value* argv) {
     return irq_pending[n] ? VALUE_TRUE : VALUE_FALSE;
 }
 
-/* (mem/irq-wait! n) — spin until IRQ n fires; clears the pending bit.
- * Interrupts must be globally enabled (mstatus.MIE) and the source configured
- * via mem/irq-enable! before calling this. The caller is responsible for
- * dispatching the handler (see mem/irq-listen! in lib/mem.beer).
- *
- * Note: this spins the calling task. Use inside a (spawn ...) if you want the
- * REPL to remain responsive while waiting. */
+/* (mem/irq-wait! n) — wait until IRQ n fires, then clear its pending bit.
+ * In a task it parks on REACTOR_IRQ_FD(n) (kernel/reactor.c): the scheduler
+ * runs other tasks, or wfi's, and retries this native once the bit is set.
+ * Outside a task (C boot code) it waits in place. The interrupt source must
+ * be enabled (mem/irq-enable!); the caller dispatches the handler
+ * (mem/irq-listen! in lib/mem.beer). */
 static Value native_mem_irq_wait(VM* vm, int argc, Value* argv) {
-    (void)vm;
     if (argc < 1 || !is_fixnum(argv[0])) return VALUE_NIL;
     int n = (int)untag_fixnum(argv[0]);
-    if (n < 0 || n >= MAX_IRQS) return VALUE_NIL;
+    if (n <= 0 || n >= MAX_IRQS) return VALUE_NIL;
+    if (!irq_pending[n] && scheduler_can_park(vm)) {
+        scheduler_park_native(vm, REACTOR_IRQ_FD(n), false);
+        return VALUE_NIL;
+    }
     while (!irq_pending[n]) {
-        /* Yield to the scheduler if we have one; otherwise spin.
-         * The trap handler fires between scheduler ticks and sets irq_pending. */
-        if (global_scheduler) {
-            scheduler_run_one_tick(global_scheduler);
-        } else {
-            __asm__ volatile("wfi");  /* wait for interrupt — saves power */
-        }
+        unsigned long s = irq_save();
+        if (!irq_pending[n]) cpu_wait();
+        irq_restore(s);
     }
     irq_pending[n] = 0;
     return VALUE_NIL;
@@ -272,7 +272,7 @@ static const NativeDoc beer_mem_docs[] = {
     { "irq-handler", "([n])", "The handler stored for interrupt n, or nil." },
     { "irq-enable!", "([n prio])", "Enable interrupt n at priority prio in the board's interrupt controller." },
     { "irq-pending?", "([n])", "Has interrupt n fired since it was last waited for? Never blocks." },
-    { "irq-wait!", "([n])", "Wait (yielding to other tasks) until interrupt n fires, then clear it." },
+    { "irq-wait!", "([n])", "Wait until interrupt n fires (the task parks; others run, or the CPU idles), then clear it." },
 };
 
 void mem_register_natives(void) {

@@ -199,7 +199,7 @@ irq-register!     (n fn) → nil             store beerlang fn as IRQ n handler
 irq-handler       (n) → fn|nil             retrieve stored handler
 irq-enable!       (n prio) → nil           program PLIC priority + hart enable bit
 irq-pending?      (n) → bool               non-blocking pending check
-irq-wait!         (n) → nil                cooperative yield until IRQ n fires
+irq-wait!         (n) → nil                park the task until IRQ n fires
 ```
 
 **`lib/mem.beer` helpers (embedded, compiled at boot):**
@@ -215,7 +215,7 @@ Also defines named MMIO constants: `uart0-*`, `fw-cfg-*`, `plic-base`, `ramfb-ba
 
 **Interrupt model (cooperative):**
 - `trap.S` trap vector: saves all 31 GPRs → claims PLIC → sets `irq_pending` bit → completes PLIC → `mret`
-- `irq-wait!` native: polls volatile bitmask with `scheduler_run_one_tick` yield; clears bit when set
+- `irq-wait!` native: parks the task on `REACTOR_IRQ_FD(n)` (`kernel/reactor.c`) until the bit is set, then clears it; outside a task it waits in place (wfi)
 - Handler calls happen in normal task context — scheduler is never entered from interrupt context
 - `start.S` sets `mtvec` and enables `mstatus.MIE` + `mie.MEIE` before `call beeros_main`
 

@@ -35,7 +35,8 @@
 ;; ── interrupt helpers ─────────────────────────────────────────────────────
 
 (defn irq-listen!
-  "Block until IRQ n fires, then invoke the registered handler (if any).
+  "Block until IRQ n fires, invoke the registered handler (if any), then
+  irq-done!: the handler tells the device, so its line drops.
   Use inside (spawn ...) to keep the REPL responsive while waiting.
 
   Example:
@@ -45,7 +46,8 @@
   [n]
   (irq-wait! n)
   (let [h (irq-handler n)]
-    (when h (h))))
+    (when h (h)))
+  (irq-done! n))
 
 (defn irq-loop!
   "Continuously wait for IRQ n and call the registered handler on each fire.

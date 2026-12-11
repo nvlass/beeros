@@ -189,7 +189,7 @@ Toolchain requirements (all installed by `scripts/setup-toolchain.sh`):
 
 Always loaded at boot (no build flag). Lets drivers be written entirely in beerlang.
 
-**Natives (16):**
+**Natives (17):**
 ```
 read8/16/32/64    (addr) → fixnum          volatile MMIO reads
 write8!/16!/32!/64! (addr val) → nil       volatile MMIO writes
@@ -197,9 +197,10 @@ fence / fence-i   () → nil                 rw barrier / I-cache flush (arch-gu
 addr-of           (str-val|bytebuffer) → fixnum  physical address of data — DMA buffers
 irq-register!     (n fn) → nil             store beerlang fn as IRQ n handler
 irq-handler       (n) → fn|nil             retrieve stored handler
-irq-enable!       (n prio) → nil           program PLIC priority + hart enable bit
+irq-enable!       (n prio) → nil           enable IRQ n (PLIC/GIC); held off each time it fires
 irq-pending?      (n) → bool               non-blocking pending check
 irq-wait!         (n) → nil                park the task until IRQ n fires
+irq-done!         (n) → nil                let IRQ n through again (after telling the device)
 ```
 
 **`lib/mem.beer` helpers (embedded, compiled at boot):**
@@ -207,7 +208,7 @@ irq-wait!         (n) → nil                park the task until IRQ n fires
 rmw32!            (addr mask val)           read-modify-write register field
 poll-set32        (addr bit)                spin until bit set
 poll-clear32      (addr bit)                spin until bit clear
-irq-listen!       (n)                       irq-wait! + call handler once
+irq-listen!       (n)                       irq-wait! + call handler once + irq-done!
 irq-loop!         (n)                       irq-listen! forever (for spawned tasks)
 ```
 Also defines named MMIO constants: `uart0-*`, `fw-cfg-*`, `plic-base`, `ramfb-base`
@@ -216,6 +217,7 @@ Also defines named MMIO constants: `uart0-*`, `fw-cfg-*`, `plic-base`, `ramfb-ba
 **Interrupt model (cooperative):**
 - `trap.S` trap vector: saves all 31 GPRs → claims PLIC → sets `irq_pending` bit → completes PLIC → `mret`
 - `irq-wait!` native: parks the task on `REACTOR_IRQ_FD(n)` (`kernel/reactor.c`) until the bit is set, then clears it; outside a task it waits in place (wfi)
+- IRQs enabled with `irq-enable!` are held off when they fire (`mem_irq_raise` → the board's `irq_mask`: PLIC priority 0, since a completion for a disabled source is ignored; GIC `ICENABLER`) until `irq-done!` (`irq_unmask`). The line is level-triggered, raised until the driver's task tells the device (virtio `InterruptACK`, in `beer.virtio/take-used!`), so the loop is `irq-wait!` → drain/acknowledge → `irq-done!`. Still raised at `irq-done!`, the GIC delivers it again at once; QEMU's PLIC only on a new rising edge
 - Handler calls happen in normal task context — scheduler is never entered from interrupt context
 - `start.S` sets `mtvec` and enables `mstatus.MIE` + `mie.MEIE` before `call beeros_main`
 

@@ -22,6 +22,7 @@
 
 #define GICD_CTLR          (*(volatile uint32_t*)(GICD_BASE + 0x000))
 #define GICD_ISENABLER(n)  (*(volatile uint32_t*)(GICD_BASE + 0x100 + ((n) / 32) * 4))
+#define GICD_ICENABLER(n)  (*(volatile uint32_t*)(GICD_BASE + 0x180 + ((n) / 32) * 4))
 #define GICD_IPRIORITYR(n) (*(volatile uint8_t *)(GICD_BASE + 0x400 + (n)))
 #define GICD_ITARGETSR(n)  (*(volatile uint8_t *)(GICD_BASE + 0x800 + (n)))
 

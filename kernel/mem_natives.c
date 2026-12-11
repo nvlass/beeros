@@ -54,10 +54,16 @@ static Value          irq_handlers[MAX_IRQS];
 /* Set by the trap handler. A byte each, so clearing one is a plain store
  * that can't lose another IRQ's bit set in between. */
 static volatile uint8_t irq_pending[MAX_IRQS];
+/* Enabled through irq-enable!: masked when they fire, until irq-done! */
+static uint8_t irq_oneshot[MAX_IRQS];
 
 /* Called by the board's interrupt handler (interrupt context) */
 void mem_irq_raise(uint32_t irq) {
-    if (irq > 0 && irq < MAX_IRQS) irq_pending[irq] = 1;
+    if (irq == 0 || irq >= MAX_IRQS) return;
+    /* A level-triggered line stays raised until the driver's task has told
+     * the device; held off until then, or it would fire again at once */
+    if (irq_oneshot[irq]) irq_mask((int)irq);
+    irq_pending[irq] = 1;
 }
 
 int mem_irq_is_pending(uint32_t irq) {
@@ -216,7 +222,21 @@ static Value native_mem_irq_enable(VM* vm, int argc, Value* argv) {
     if (argc < 2 || !is_fixnum(argv[0]) || !is_fixnum(argv[1])) return VALUE_NIL;
     int n    = (int)untag_fixnum(argv[0]);
     int prio = (int)untag_fixnum(argv[1]);
+    if (n <= 0 || n >= MAX_IRQS) return VALUE_NIL;
+    irq_oneshot[n] = 1;
     irq_enable(n, prio);
+    return VALUE_NIL;
+}
+
+/* (mem/irq-done! n) — let IRQ n through again after it fired. Call it once
+ * the device has been told (its line dropped); still raised, it fires again
+ * at once. */
+static Value native_mem_irq_done(VM* vm, int argc, Value* argv) {
+    (void)vm;
+    if (argc < 1 || !is_fixnum(argv[0])) return VALUE_NIL;
+    int n = (int)untag_fixnum(argv[0]);
+    if (n <= 0 || n >= MAX_IRQS || !irq_oneshot[n]) return VALUE_NIL;
+    irq_unmask(n);
     return VALUE_NIL;
 }
 
@@ -270,7 +290,8 @@ static const NativeDoc beer_mem_docs[] = {
     { "addr-of", "([x])", "Physical address of a ByteBuffer's (or string's) data, for DMA; 0 for other values." },
     { "irq-register!", "([n f])", "Store fn f as the handler for interrupt n (called by irq-listen!)." },
     { "irq-handler", "([n])", "The handler stored for interrupt n, or nil." },
-    { "irq-enable!", "([n prio])", "Enable interrupt n at priority prio in the board's interrupt controller." },
+    { "irq-enable!", "([n prio])", "Enable interrupt n at priority prio in the board's interrupt controller. Each time it fires it is held off until (irq-done! n)." },
+    { "irq-done!", "([n])", "Let interrupt n through again, once the device has been told (acknowledged); if it is still raised it fires again at once." },
     { "irq-pending?", "([n])", "Has interrupt n fired since it was last waited for? Never blocks." },
     { "irq-wait!", "([n])", "Wait until interrupt n fires (the task parks; others run, or the CPU idles), then clear it." },
 };
@@ -300,6 +321,7 @@ void mem_register_natives(void) {
     reg(ns, "irq-enable!",    native_mem_irq_enable);
     reg(ns, "irq-pending?",   native_mem_irq_pending);
     reg(ns, "irq-wait!",      native_mem_irq_wait);
+    reg(ns, "irq-done!",      native_mem_irq_done);
 
     /* The board, for the libraries' board-specific constants */
     def_value(ns, "board",              string_from_cstr(BEEROS_BOARD));

@@ -6,6 +6,8 @@
 #define IRQ_H
 
 static inline void irq_enable(int irq, int priority) { (void)irq; (void)priority; }
+static inline void irq_mask(int irq) { (void)irq; }
+static inline void irq_unmask(int irq) { (void)irq; }
 static inline unsigned long irq_save(void) { return 0; }
 static inline void irq_restore(unsigned long s) { (void)s; }
 static inline void cpu_wait(void) {}

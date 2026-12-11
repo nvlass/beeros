@@ -6,6 +6,8 @@
 #include "plic.h"
 
 static inline void irq_enable(int irq, int priority) { plic_enable(irq, priority); }
+static inline void irq_mask(int irq)   { plic_mask(irq); }
+static inline void irq_unmask(int irq) { plic_unmask(irq); }
 
 /* Mask interrupts (mstatus.MIE), returning the previous state for irq_restore */
 static inline unsigned long irq_save(void) {

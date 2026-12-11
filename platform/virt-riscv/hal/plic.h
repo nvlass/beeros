@@ -35,6 +35,11 @@
  * Caller must also set mie.MEIE and mstatus.MIE (done in start.S). */
 void plic_enable(int irq, int priority);
 
+/* Hold source irq off (priority 0) / let it through again at its priority.
+ * Not by its enable bit: a completion for a disabled source is ignored. */
+void plic_mask(int irq);
+void plic_unmask(int irq);
+
 /* Claim the highest-priority pending IRQ. Returns 0 if none. */
 static inline uint32_t plic_claim(void) { return PLIC_CLAIM; }
 

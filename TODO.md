@@ -102,7 +102,8 @@ handled, not even Enter; no fault is reported. Typed a character at a
 time ("k" lines, 20 ms apart) it works. Timing-dependent, so suspect
 the IRQ path (`hal/gic.c`, the IRQ entry's register saves, PL011 RX
 interrupt clearing) or the line editor's redraw racing the UART ring.
-virt-riscv doesn't do it.
+virt-riscv doesn't do it. Seen also with "k" lines (2026-12-11): one run in
+four of a 6-line script with ~110-character lines, no device IRQ enabled.
 
 ### beeros on a phone
 

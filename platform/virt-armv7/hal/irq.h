@@ -6,6 +6,9 @@
 #include "gic.h"
 
 static inline void irq_enable(int irq, int priority) { gic_enable(irq, priority); }
+/* Hold interrupt irq off / let it through again (its enable bit) */
+static inline void irq_mask(int irq)   { if (irq >= 0 && irq < GIC_MAX_IRQ) GICD_ICENABLER(irq) = 1u << (irq % 32); }
+static inline void irq_unmask(int irq) { if (irq >= 0 && irq < GIC_MAX_IRQ) GICD_ISENABLER(irq) = 1u << (irq % 32); }
 
 /* Mask IRQs (CPSR.I), returning the previous state for irq_restore */
 static inline unsigned long irq_save(void) {

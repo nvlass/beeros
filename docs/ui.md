@@ -1,0 +1,410 @@
+# UI: themes, widget libraries, swappable WMs
+
+Design only; nothing here is built yet (2026-12-11). It builds on what
+exists: `beer.gfx` surfaces, `beer.input` events, `beer.font`, and the
+WM contract and canvases in docs/console.md.
+
+Goals:
+
+- A **look and feel** that is data you can swap: colours, fonts,
+  metrics, and painter functions where data isn't enough. The WM and
+  the widgets read the same theme.
+- **Widget libraries** that work under any WM and full screen, as
+  libraries (packages), not part of the WM.
+- More than one **programming model** over the same widgets: a data one
+  (re-frame / Elm: state is a value, handlers are pure) and an object
+  one (Swing: components you hold and mutate, listeners). Same look,
+  same behaviour; they differ only in how a program holds state.
+- A **swappable WM**, chosen in `/etc/beeros.edn`.
+
+## Layers
+
+| layer | gives | status |
+|---|---|---|
+| `beer.gfx`, `beer.input` | surfaces, owner map, events | exists |
+| `beer.wm` (any WM) | windows, canvases (`canvas!`: a surface and an `:events` channel), focus | exists; becomes a front (below) |
+| `beer.ui.theme` | the look: colours, fonts, metrics, painters | new |
+| `beer.ui.core` | geometry, layout, hit testing, focus order, painting, damage, text editing | new |
+| `beer.ui` (A) | the data model: one value per window, pure handlers, messages | new |
+| `beer.ui.swing` (B) | the object model: component handles, setters, listeners, over A's store | new, after A |
+| apps | | |
+
+Nothing below `beer.ui.core` knows about widgets; nothing in A or B
+paints or lays out by itself.
+
+## A window is a canvas
+
+A UI window is a `beer.wm/canvas!`: `{:id :surface :w :h :scale
+:events}`. The WM routes input to it (keys while it has the focus,
+pointer events over it, in its coordinates) and sends `{:type :close}`.
+So routing between windows is the WM's; routing inside a window is the
+library's. A full-screen canvas gives a program the whole screen with
+the same code.
+
+**One task per window owns its state.** It takes events from `:events`,
+dispatches, paints, and `show!`s. Other tasks don't touch the state; they
+put messages on the window's `:inbox` channel, which the window task
+reads like events. That is the rule `beer.term` already keeps (the
+renderer owns the term atom): painting and updating never race, and no
+`swap!` retries halfway through a paint.
+
+## Look and feel: the theme
+
+A theme is a map:
+
+```clojure
+{:name    "classic"
+ :font    "/share/fonts/ter-v16n.psf"      ; beer.font/load-psf; nil = built-in 8x8
+ :colors  {:bg 0x303540 :fg 0xE0E0E0 :accent 0xE8B860
+           :field-bg 0x101418 :frame 0x606878 :frame-active 0xE8B860
+           :selection 0x405880 :disabled 0x808080}
+ :metrics {:border 2 :padding 4 :spacing 4 :title-h 18 :scrollbar 10}
+ :paint   {:button (fn [surf rect w state theme] ...)    ; optional, per kind
+           :frame  (fn [surf rect title active? theme] ...)}}
+```
+
+- **Data first.** Most themes change only `:colors`, `:metrics` and
+  `:font`. The default painters read those.
+- **Painters for real changes.** `:paint` maps a widget kind (and WM
+  parts: `:frame`, `:desktop`, `:cursor`) to a fn. Lookup: the widget's
+  own `:paint`, then the theme's, then the default. A painter draws only
+  inside its rect, on the surface it gets, from the widget and its
+  visual `state` (`#{:focused :hover :pressed :disabled}`).
+- **Themes are files.** `/lib/beer/themes/*.beer` or packages; each
+  defines a map. `/etc/beeros.edn` picks one: `{:ui {:theme
+  beer.themes.classic}}`. `(beer.ui.theme/use! t)` switches at runtime
+  and asks every window to repaint (a message on each `:inbox`, and the
+  WM redraws its frames).
+- **Metrics feed layout.** A widget's preferred size comes from the
+  theme (font height, padding, border), so a bigger font makes bigger
+  buttons without touching the app.
+
+## The shared core (`beer.ui.core`)
+
+Everything here is pure functions over plain data, shared by A and B:
+
+- **Layout.** `(layout tree rect theme)` → `{id rect}`. Containers:
+  `:row`, `:column` (with `:grow` weights), `:stack` (overlays),
+  `:grid`, `:scroll` (a viewport with an offset). Leaves report a
+  preferred size from the theme. Recomputed when the tree or the window
+  size changes, not on every event.
+- **Hit testing.** `(hit tree layout [x y])` → the deepest widget whose
+  rect contains the point, children before parents, later siblings
+  first (they're drawn on top). A `:scroll` container subtracts its
+  offset when it descends: a "window inside a widget" is just a
+  container with a coordinate transform, not a new routing level.
+- **Focus order.** `(next-focus tree id)` / `(prev-focus tree id)`:
+  tree order over widgets whose kind is focusable and that aren't
+  disabled; Tab and Shift-Tab use them.
+- **Painting.** `(paint! surf tree layout ids theme)` paints the given
+  widgets with the theme's painters.
+- **Damage.** Updates report the ids that changed; only their rects are
+  repainted and shown. A layout change repaints everything.
+- **Text editing.** A single-line model (text, cursor, selection) for
+  text fields, kept close to `beermacs.buffer` so a multi-line text
+  area can be that buffer later.
+
+## Library A: the data model (`beer.ui`)
+
+Re-frame / Elm shaped: the UI is described as hiccup-like data, each
+window's state is one value, widget handlers are pure, and what the app
+does is in registered event handlers.
+
+### What you write
+
+A window with a button, and a panel holding three buttons and a text
+box:
+
+```clojure
+(def ui
+  [:window {:title "Demo" :w 300 :h 160}
+   [:button {:id :save :label "Save" :on-click [:save-form]}]
+   [:panel {:id :tools :layout :row}
+    [:button {:id :b1 :label "One"   :on-click [:pick 1]}]
+    [:button {:id :b2 :label "Two"   :on-click [:pick 2]}]
+    [:button {:id :b3 :label "Three" :on-click [:pick 3] :disabled? true}]
+    [:text {:id :name :bind [:form :name]}]]])
+
+(beer.ui/window! ui {:app {:form {:name "bob"} :picked nil}})
+```
+
+- **Actions are data:** `:on-click` is an event vector, dispatched when
+  the click happens, not a fn. The tree stays printable, comparable and
+  reloadable.
+- **`:bind` ties a widget's value to a path in the app state** (a
+  "controlled" input): the text box shows and edits `[:form :name]` of
+  `:app`; the widget itself keeps only its cursor, selection and scroll.
+
+### What is stored
+
+`window!` flattens the tree; the window task owns this value:
+
+```clojure
+{:root  :w
+ :focus :name
+ :hover :b2                ; the widget under the pointer
+ :press :b2                ; the widget the mouse went down on, until it goes up
+ :widgets
+ {:w     {:kind :window :children [:save :tools]}
+  :save  {:kind :button :parent :w     :label "Save"  :on-click [:save-form]}
+  :tools {:kind :panel  :parent :w     :layout :row :children [:b1 :b2 :b3 :name]}
+  :b1    {:kind :button :parent :tools :label "One"   :on-click [:pick 1]}
+  :b2    {:kind :button :parent :tools :label "Two"   :on-click [:pick 2]}
+  :b3    {:kind :button :parent :tools :label "Three" :on-click [:pick 3] :disabled? true}
+  :name  {:kind :text   :parent :tools :bind [:form :name] :cursor 3 :sel nil :scroll 0}}
+ :layout {:save [8 8 80 20] :b1 [8 36 50 20] ...}
+ :app   {:form {:name "bob"} :picked nil}}
+```
+
+- **Flat, by id.** The tree is the `:children` vectors and `:parent`
+  links. A widget's address is its id: updating one is `(update-in st
+  [:widgets id] ...)`, moving one doesn't change its address, bubbling
+  follows `:parent`. Ids are any values, unique in the window; generated
+  rows can use `[:row 17]`.
+- **Hover and press are per window, not per widget:** only one widget is
+  hovered or pressed at a time. Painters get them as a visual state set
+  (`#{:hover :pressed :focused :disabled}`), so entering or leaving a
+  button changes no widget.
+- **Two kinds of state:** widget-local (cursor, scroll, `:on?` of a
+  toggle) in the widget; what the UI is about in `:app`. Nothing hides
+  in closures or atoms: a window's state can be printed, saved, diffed,
+  or replayed from its events.
+
+### Events
+
+The canvas delivers raw `beer.input` events (in window coordinates);
+`beer.ui.core` turns them into widget events:
+
+| raw | becomes | goes to |
+|---|---|---|
+| `:pointer` x y | `:enter` / `:leave` when the hit widget changes, `:move` | the old and new `:hover` widgets |
+| `:button` down | `:mouse-down`; sets `:press`, and `:focus` if focusable | the widget under the pointer |
+| `:button` up | `:mouse-up`; `:click` if still over the `:press` widget; clears `:press` | the `:press` widget |
+| `:key` down | `:key-down`, then `:char "a"` if `beer.input/key->char` gives one | `:focus` |
+| `:key` up | `:key-up` | `:focus` |
+| `:wheel` | `:wheel` | the widget under the pointer |
+
+(`:key-down` + `:char` as in the browser's keydown/keypress, Swing's
+keyPressed/keyTyped.)
+
+**Routing:** an event goes to its widget's `:on-event`; if the widget
+doesn't take it, to the `:parent`, and so on up (Tab in a panel, Esc in
+a dialog). Then every event vector the handlers returned is dispatched.
+
+### Widget kinds
+
+A kind is a map of data and pure fns, registered by keyword:
+
+```clojure
+(def button
+  {:focusable? true
+   :on-event
+   (fn [w ev app]                                ; -> [w' events], or [w nil]: not mine
+     (cond (:disabled? w)                     [w []]
+           (= (:type ev) :click)              [w [(:on-click w)]]
+           (and (= (:type ev) :key-down)
+                (#{:enter :space} (:key ev))) [w [(:on-click w)]]
+           :else                              [w nil]))
+   :size  (fn [w theme] ...)                     ; preferred size, from the font and metrics
+   :paint :button})                              ; painter looked up in the theme
+
+(def text
+  {:focusable? true
+   :on-event
+   (fn [w ev app]
+     (let [s (get-in app (:bind w) "")]
+       (case (:type ev)
+         :char     [(update w :cursor inc)
+                    [[:ui/set (:bind w) (insert-at s (:cursor w) (:char ev))]]]
+         :key-down (case (:key ev)
+                     :left      [(update w :cursor dec-to-0) []]
+                     :backspace [(update w :cursor dec-to-0)
+                                 [[:ui/set (:bind w) (delete-before s (:cursor w))]]]
+                     [w nil])                    ; Tab etc. bubble to the panel
+         [w nil])))
+   :paint :text})
+
+(reg-kind :button button)
+(reg-kind :text text)
+```
+
+Every kind also takes `:on-enter`, `:on-leave`, `:on-focus` and
+`:on-blur` event vectors on the instance, so most customisation is data:
+
+```clojure
+[:button {:id :save :label "Save" :on-click [:save-form]
+          :on-enter [:show-hint "Saves the form"] :on-leave [:hide-hint]}]
+```
+
+**Extending a kind** is building a new map from the old one; calling the
+old `:on-event` is what "super" was:
+
+```clojure
+(reg-kind :hint-button
+  (assoc button
+    :on-event (fn [w ev app]
+                (case (:type ev)
+                  :enter [w [[:show-hint (:hint w)]]]
+                  :leave [w [[:hide-hint]]]
+                  ((:on-event button) w ev app)))))
+```
+
+A widget that behaves differently but looks the same is a new kind that
+reuses `:paint` and `:size` (a toggle: `:click` flips `:on?`, its painter
+adds `:pressed` to the visual state while it's on, then calls the
+button's). Rule of thumb: a different reaction is an option on the
+instance; the same widget plus a little is a wrapped kind; a different
+widget with the same look is a new kind reusing the painter.
+`reg-kind` at the REPL replaces a kind everywhere: every open window uses
+it from its next event.
+
+### App events and subscriptions
+
+```clojure
+(reg-event :save-form (fn [app _] (spit "/tmp/form.edn" (pr-str (:form app))) app))
+(reg-event :pick      (fn [app [_ n]] (assoc app :picked n)))
+;; built in: [:ui/set path v] = (assoc-in app path v), [:ui/close], [:ui/focus id]
+```
+
+An event handler takes the app state and the event vector and returns
+the new app state. Side effects (files, the network) are allowed for
+now; re-frame's separate effects (`reg-fx`) can come later if testing
+wants them pure.
+
+**Reading values back.** The state is one value, so a one-off read is
+just a lookup, from any task:
+
+```clojure
+(get-in (beer.ui/state w) [:app :form :name])      ; "bob"
+```
+
+**Subscriptions** are named views of the app state, for derived values:
+
+```clojure
+(reg-sub :name-length (fn [app] (count (get-in app [:form :name]))))
+[:label {:id :len :text (sub :name-length)}]       ; a label showing a derived value
+(beer.ui/watch w :name-length (fn [old new] ...))  ; another task, told on change
+```
+
+After an update the window task re-runs the subscriptions, compares, and
+repaints only the widgets that use the ones that changed. Our trees are
+small enough that re-running a sub fn is cheap; re-frame's signal graph
+and caching layers aren't needed.
+
+### One click, end to end
+
+1. Mouse down over "Two": the hit test gives `:b2`; `:press :b2`; `:b2`
+   repaints pressed.
+2. Mouse up over `:b2`: `:click` to `:b2`, which returns `[w [[:pick 2]]]`.
+3. The window task runs the `:pick` handler: `:app :picked` is 2.
+4. Subscriptions reading `:picked` re-run; widgets using them repaint,
+   and `:b2` repaints released.
+5. Listeners (library B) run last, after the state is committed.
+
+## Library B: the object model (`beer.ui.swing`)
+
+The same widgets, held and changed like Swing components:
+
+```clojure
+(def f  (frame "Hello" 240 100))
+(def tf (text-field))
+(def ok (button "OK"))
+(add! f (column tf (row ok (button "Cancel"))))
+(on-action! ok (fn [e] (println "hello" (text tf))))
+(show! f)
+```
+
+**B is an API over A's store, not a second engine.** A component is a
+handle `{:window w :id id}`: `(text tf)` reads the widget's value from
+the window's state, `(set-text! tf "x")` and `(add! ...)` send the change
+to the window task's `:inbox`, and listeners are kept by id beside the
+state. Dispatch is A's: when a widget's handler emits a message, the
+window task commits the new state and then calls the listeners
+registered for that id and message, outside any update. So:
+
+- Layout, routing, painting, the theme and the widget kinds are shared:
+  an A widget and a B component look and behave the same, and can sit in
+  one window.
+- What B adds is identity and mutation: handles you keep, setters,
+  listeners. Listeners run after the state they react to is committed,
+  so a listener that calls a setter queues another update instead of
+  changing state halfway through dispatch (Swing's "on the event
+  thread" rule, here "in the window task, between updates").
+
+The alternative, B as its own engine with one atom per component and
+dispatch walking atoms, would duplicate routing and repaint logic and
+lose the "A and B in one window" property. Possible later if B ever
+needs something A's store can't hold.
+
+## A swappable WM
+
+- **`beer.wm` becomes a front.** Programs keep calling `beer.wm/open!`,
+  `canvas!`, `show!`, `close!`, `focus!` (the contract in
+  docs/console.md); `beer.wm` forwards them to the WM that is running.
+  The current one moves to `beer.wm.classic`.
+- **Chosen in config:** `{:console {:wm {:ns beer.wm.classic ...}}}` in
+  `/etc/beeros.edn`; `/etc/init.beer` starts it. Switching at runtime is
+  stop one, start the other (windows don't survive; their programs could
+  later).
+- **The WM reads the theme** for its frames, title bars, desktop and
+  cursor (`:paint :frame` etc.), so a theme restyles the WM and the
+  widgets together.
+- Candidates once the front exists: a tiling WM, and a full-screen
+  one-window-at-a-time WM for small screens (the phone, the Pi on a TV).
+
+## Order of work
+
+1. Theme map and `beer.ui.theme`; the classic WM reads its colours and
+   frame painter from it. `beer.wm` front + `:wm` in `/etc/beeros.edn`.
+2. `beer.ui.core`: layout (row, column), hit testing, focus order,
+   painting with damage. Widgets: label, button, text field.
+3. `beer.ui` (A) on it, and a demo package (a file browser over
+   `beer.fs`: list, scroll, buttons) to shake out the model.
+4. More widgets: list, scroll, checkbox, menu, dialog; a second theme to
+   prove the look really swaps.
+5. `beer.ui.swing` (B) over A's store, with the same demo rewritten in
+   it.
+6. The graphics editor (TODO.md) on whichever model fits it better.
+
+## Prior art
+
+Library A is the Elm architecture / re-frame shape, not FRP proper
+(time-varying values composed as signals); subscriptions are the
+FRP-flavoured part. Worth reading before building:
+
+- **re-frame** (ClojureScript) and **the Elm architecture**: events,
+  pure updates, subscriptions. Elm itself had FRP signals until 0.17 and
+  dropped them for this simpler model.
+- **cljfx** (Clojure, JavaFX): the UI as maps, events as data, a
+  re-frame-like state; the closest to "hiccup for a desktop toolkit".
+- **Membrane** (Clojure): a pure functional UI library that does its own
+  drawing, platform-agnostic; handlers return "intents" (effects as
+  data), like our `[w' events]`. The nearest model for a system that
+  paints its own widgets, as beeros does.
+- **HumbleUI** (Clojure, on Skia): a desktop UI toolkit in Clojure.
+- **Fulcro** (ClojureScript): a normalised client database keyed by
+  idents, the same idea as storing widgets flat by id.
+- **Iced** (Rust) and **Bubble Tea** (Go, terminals): the Elm
+  architecture for native and terminal UIs; Bubble Tea is small enough
+  to read in an evening and maps onto `beer.term` apps.
+- **FRP proper**: Fran (Elliott and Hudak, 1997), Yampa, Reflex
+  (Haskell), Flapjax and Cycle.js (JavaScript): behaviours and event
+  streams as first-class values.
+- **CLIM / Symbolics Dynamic Windows**: a different idea, from Lisp
+  machines: *presentations*, output that remembers the object it shows,
+  so anything printed can be clicked and acted on. A natural fit for a
+  REPL-centred OS, later, on top of either library.
+
+## Open questions
+
+- Window resizing: canvases have a fixed size today. Layout handles any
+  rect; the WM would need a resize event (`{:type :resize :w :h}`) and a
+  new surface.
+- Fonts per widget, or one theme font? Start with one plus a `:mono`.
+- Animations (a blinking text cursor, smooth scrolling) need a timer
+  event into the window task; `(beer.ui/after! ms msg)` putting a
+  message on `:inbox` later would do.
+- Keyboard shortcuts and menus: a keymap per window, looked up before
+  the focused widget (like beermacs's keymaps).
+- Accessibility of the data model from the REPL: `(beer.ui/state w)`
+  for reading, but changes only through the `:inbox`.

@@ -62,6 +62,8 @@ line, redraw only from the first changed column otherwise. Until then
 ### WM and widgets
 
 The contract a WM keeps is in docs/console.md "Writing another WM".
+Design for themes, the widget libraries (data and Swing-style models)
+and a swappable WM: docs/ui.md.
 
 - Maybe: `:console {:wm {:ns my.wm ...}}` in `/etc/beeros.edn` to pick
   the WM namespace (its `start!`), so switching is a config edit.

@@ -55,12 +55,14 @@
 #endif
 
 #define MAX_IRQS MEM_MAX_IRQS            /* GIC: virtio-mmio SPIs reach ID 79 */
-static Value          irq_handlers[MAX_IRQS];
+#define ALL_IRQS MEM_ALL_IRQS
+static Value          irq_handlers[ALL_IRQS];
 /* Set by the trap handler. A byte each, so clearing one is a plain store
  * that can't lose another IRQ's bit set in between. */
-static volatile uint8_t irq_pending[MAX_IRQS];
+static volatile uint8_t irq_pending[ALL_IRQS];
 /* Enabled through irq-enable!: masked when they fire, until irq-done! */
 static uint8_t irq_oneshot[MAX_IRQS];
+static uint8_t soft_used[MEM_SOFT_IRQS];
 
 /* Called by the board's interrupt handler (interrupt context) */
 void mem_irq_raise(uint32_t irq) {
@@ -72,7 +74,11 @@ void mem_irq_raise(uint32_t irq) {
 }
 
 int mem_irq_is_pending(uint32_t irq) {
-    return irq < MAX_IRQS && irq_pending[irq];
+    return irq < ALL_IRQS && irq_pending[irq];
+}
+
+void mem_irq_set(uint32_t irq) {
+    if (irq > 0 && irq < ALL_IRQS) irq_pending[irq] = 1;
 }
 
 /* ── reg() helper — replicated from core.c (static there) ──────────────── */
@@ -203,7 +209,7 @@ static Value native_mem_irq_register(VM* vm, int argc, Value* argv) {
     (void)vm;
     if (argc < 2 || !is_fixnum(argv[0])) return VALUE_NIL;
     int n = (int)untag_fixnum(argv[0]);
-    if (n < 0 || n >= MAX_IRQS) return VALUE_NIL;
+    if (n < 0 || n >= ALL_IRQS) return VALUE_NIL;
     if (is_pointer(irq_handlers[n])) object_release(irq_handlers[n]);
     irq_handlers[n] = argv[1];
     if (is_pointer(argv[1])) object_retain(argv[1]);
@@ -215,7 +221,7 @@ static Value native_mem_irq_handler(VM* vm, int argc, Value* argv) {
     (void)vm;
     if (argc < 1 || !is_fixnum(argv[0])) return VALUE_NIL;
     int n = (int)untag_fixnum(argv[0]);
-    if (n < 0 || n >= MAX_IRQS) return VALUE_NIL;
+    if (n < 0 || n >= ALL_IRQS) return VALUE_NIL;
     Value h = irq_handlers[n];
     if (is_pointer(h)) object_retain(h);
     return h;
@@ -240,8 +246,30 @@ static Value native_mem_irq_raise(VM* vm, int argc, Value* argv) {
     (void)vm;
     if (argc < 1 || !is_fixnum(argv[0])) return VALUE_NIL;
     int n = (int)untag_fixnum(argv[0]);
-    if (n <= 0 || n >= MAX_IRQS) return VALUE_NIL;
+    if (n <= 0 || n >= ALL_IRQS) return VALUE_NIL;
     irq_pending[n] = 1;
+    return VALUE_NIL;
+}
+
+/* (mem/soft-irq) — a free software IRQ number (>= 128), or nil: a doorbell
+ * for irq-raise! / irq-wait! between tasks. soft-irq-free! returns it. */
+static Value native_mem_soft_irq(VM* vm, int argc, Value* argv) {
+    (void)vm; (void)argc; (void)argv;
+    for (int i = 0; i < MEM_SOFT_IRQS; i++) {
+        if (!soft_used[i]) {
+            soft_used[i] = 1;
+            irq_pending[MAX_IRQS + i] = 0;
+            return make_fixnum(MAX_IRQS + i);
+        }
+    }
+    return VALUE_NIL;
+}
+
+static Value native_mem_soft_irq_free(VM* vm, int argc, Value* argv) {
+    (void)vm;
+    if (argc < 1 || !is_fixnum(argv[0])) return VALUE_NIL;
+    int n = (int)untag_fixnum(argv[0]);
+    if (n >= MAX_IRQS && n < ALL_IRQS) soft_used[n - MAX_IRQS] = 0;
     return VALUE_NIL;
 }
 
@@ -262,7 +290,7 @@ static Value native_mem_irq_pending(VM* vm, int argc, Value* argv) {
     (void)vm;
     if (argc < 1 || !is_fixnum(argv[0])) return VALUE_FALSE;
     int n = (int)untag_fixnum(argv[0]);
-    if (n < 0 || n >= MAX_IRQS) return VALUE_FALSE;
+    if (n < 0 || n >= ALL_IRQS) return VALUE_FALSE;
     return irq_pending[n] ? VALUE_TRUE : VALUE_FALSE;
 }
 
@@ -275,7 +303,7 @@ static Value native_mem_irq_pending(VM* vm, int argc, Value* argv) {
 static Value native_mem_irq_wait(VM* vm, int argc, Value* argv) {
     if (argc < 1 || !is_fixnum(argv[0])) return VALUE_NIL;
     int n = (int)untag_fixnum(argv[0]);
-    if (n <= 0 || n >= MAX_IRQS) return VALUE_NIL;
+    if (n <= 0 || n >= ALL_IRQS) return VALUE_NIL;
     if (!irq_pending[n] && scheduler_can_park(vm)) {
         scheduler_park_native(vm, REACTOR_IRQ_FD(n), false);
         return VALUE_NIL;
@@ -309,6 +337,8 @@ static const NativeDoc beer_mem_docs[] = {
     { "irq-handler", "([n])", "The handler stored for interrupt n, or nil." },
     { "irq-enable!", "([n prio])", "Enable interrupt n at priority prio in the board's interrupt controller. Each time it fires it is held off until (irq-done! n)." },
     { "irq-raise!", "([n])", "Set interrupt n's pending bit as if it had fired, waking its irq-wait!er; the interrupt controller isn't touched." },
+    { "soft-irq", "([])", "A free software interrupt number (128 and up), or nil: raise it with irq-raise!, wait for it with irq-wait!. Return it with soft-irq-free!." },
+    { "soft-irq-free!", "([n])", "Return software interrupt n (from soft-irq)." },
     { "irq-done!", "([n])", "Let interrupt n through again, once the device has been told (acknowledged); if it is still raised it fires again at once." },
     { "irq-pending?", "([n])", "Has interrupt n fired since it was last waited for? Never blocks." },
     { "irq-wait!", "([n])", "Wait until interrupt n fires (the task parks; others run, or the CPU idles), then clear it." },
@@ -317,8 +347,8 @@ static const NativeDoc beer_mem_docs[] = {
 void mem_register_natives(void) {
     docs_register("beer.mem", beer_mem_docs, sizeof beer_mem_docs / sizeof beer_mem_docs[0]);
     /* Initialise handler table to nil */
-    for (int i = 0; i < MAX_IRQS; i++) irq_handlers[i] = VALUE_NIL;
-    for (int i = 0; i < MAX_IRQS; i++) irq_pending[i] = 0;
+    for (int i = 0; i < ALL_IRQS; i++) irq_handlers[i] = VALUE_NIL;
+    for (int i = 0; i < ALL_IRQS; i++) irq_pending[i] = 0;
 
     Namespace* ns = namespace_registry_get_or_create(
         global_namespace_registry, "beer.mem");
@@ -341,6 +371,8 @@ void mem_register_natives(void) {
     reg(ns, "irq-wait!",      native_mem_irq_wait);
     reg(ns, "irq-done!",      native_mem_irq_done);
     reg(ns, "irq-raise!",     native_mem_irq_raise);
+    reg(ns, "soft-irq",       native_mem_soft_irq);
+    reg(ns, "soft-irq-free!", native_mem_soft_irq_free);
 
     /* The board, for the libraries' board-specific constants */
     def_value(ns, "board",              string_from_cstr(BEEROS_BOARD));

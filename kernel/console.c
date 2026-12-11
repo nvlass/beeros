@@ -27,6 +27,7 @@
 #include "function.h"
 #include "memory.h"
 #include "vm.h"
+#include "mem_natives.h"
 
 #define RING_SIZE 256           /* power of two */
 
@@ -120,6 +121,7 @@ typedef struct {
     bool   used;
     char*  buf;
     size_t len, cap;
+    int    notify;            /* software IRQ raised on every write, or 0 */
 } Capture;
 
 static Capture captures[CAPTURES];
@@ -149,6 +151,7 @@ int console_capture_write(int fd, const char* s, size_t n) {
         if (s[k] == '\n') capture_put(&captures[i], '\r');
         capture_put(&captures[i], s[k]);
     }
+    if (captures[i].notify) mem_irq_set((uint32_t)captures[i].notify);
     return (int)n;
 }
 
@@ -159,6 +162,7 @@ static Value native_capture_stream(VM* vm, int argc, Value* argv) {
         if (!captures[i].used) {
             captures[i].used = true;
             captures[i].len = 0;
+            captures[i].notify = 0;
             Value st = stream_from_fd(CAPTURE_FD0 + i, false, true, false, STREAM_STDOUT);
             Value items[2] = { st, make_fixnum(i) };
             Value v = vector_from_array(items, 2);
@@ -211,6 +215,16 @@ static Value native_release_output(VM* vm, int argc, Value* argv) {
     if (!c) return VALUE_NIL;
     c->used = false;
     c->len = 0;
+    c->notify = 0;
+    return VALUE_NIL;
+}
+
+/* (beer.tty/capture-notify! slot n) — raise software IRQ n (beer.mem/
+ * soft-irq) whenever the slot's stream is written; nil stops it */
+static Value native_capture_notify(VM* vm, int argc, Value* argv) {
+    Capture* c = slot_arg(vm, "capture-notify!", argc > 0 ? 1 : 0, argv);
+    if (!c) return VALUE_NIL;
+    c->notify = (argc > 1 && is_fixnum(argv[1])) ? (int)untag_fixnum(argv[1]) : 0;
     return VALUE_NIL;
 }
 
@@ -229,6 +243,7 @@ static const NativeDoc beer_tty_docs[] = {
     { "capture-stream", "([])", "[stream slot]: an output stream whose bytes are kept for take-output (bind *out* to it)." },
     { "take-output", "([slot])", "What was written to the capture stream since last time, or nil." },
     { "release-output!", "([slot])", "Free a capture slot." },
+    { "capture-notify!", "([slot n])", "Raise software interrupt n (beer.mem/soft-irq) whenever the slot's stream is written, so a reader can irq-wait! for output; n nil stops it." },
 };
 
 void console_register_natives(void) {
@@ -240,4 +255,5 @@ void console_register_natives(void) {
     reg(ns, "capture-stream",     native_capture_stream);
     reg(ns, "take-output",        native_take_output);
     reg(ns, "release-output!",    native_release_output);
+    reg(ns, "capture-notify!",    native_capture_notify);
 }

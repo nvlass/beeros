@@ -80,7 +80,8 @@
                :surf (get opts :surface 0) :present (:present opts) :keys (:keys opts)}
         st    (assoc st :cells (vec (repeat rows (blank-row st))))]
     (atom (assoc st :in (atom {:queue [] :slots [] :task nil :repl nil
-                               :interrupt nil :closing? false})))))
+                               :interrupt nil :closing? false
+                               :bell (beer.mem/soft-irq)})))))
 
 ;; ── drawing ───────────────────────────────────────────────────────────────
 
@@ -300,12 +301,18 @@
 ;; The term atom belongs to the renderer task (it draws while it updates
 ;; it, so it must not be a swap! that can retry). Everything other tasks
 ;; touch is in (:in @t): an atom of {:queue [strings] :slots [capture
-;; slots] :task renderer :repl repl-task}.
+;; slots] :task renderer :repl repl-task :bell soft-irq}. With nothing to
+;; draw the renderer waits on :bell (beer.mem/soft-irq), which write!,
+;; the capture streams (beer.tty/capture-notify!) and close! raise.
+
+(defn ring! [t]
+  (let [b (:bell @(:in @t))] (when b (beer.mem/irq-raise! b))))
 
 (defn write!
   "Queue text for the terminal (any task); the renderer draws it."
   [t s]
   (swap! (:in @t) (fn [in] (assoc in :queue (conj (:queue in) s))))
+  (ring! t)
   nil)
 
 (defn attach-output!
@@ -313,6 +320,8 @@
   (beer.tty/capture-stream)."
   [t slot]
   (swap! (:in @t) (fn [in] (assoc in :slots (conj (:slots in) slot))))
+  (let [b (:bell @(:in @t))] (when b (beer.tty/capture-notify! slot b)))
+  (ring! t)
   nil)
 
 (defn pending-text [t]
@@ -334,7 +343,13 @@
         (when (:present st) ((:present st)))
         true))))
 
-(def render-idle-ms 10)
+(def render-idle-ms 10)   ; polling interval without a :bell
+
+(defn wait-output!
+  "Park until something may be there to draw."
+  [t]
+  (let [b (:bell @(:in @t))]
+    (if b (beer.mem/irq-wait! b) (sleep render-idle-ms))))
 
 (defn start!
   "Spawn the renderer task (once)."
@@ -343,9 +358,11 @@
     (redraw! t)
     (let [task (spawn (fn []
                         (loop []
-                          (when (not (:closing? @(:in @t)))
-                            (when (not (render-once! t)) (sleep render-idle-ms))
-                            (recur)))))]
+                          (if (not (:closing? @(:in @t)))
+                            (do (when (not (render-once! t)) (wait-output! t))
+                                (recur))
+                            (let [b (:bell @(:in @t))]
+                              (when b (beer.mem/soft-irq-free! b)))))))]
       (swap! (:in @t) (fn [in] (assoc in :task task)))))
   t)
 
@@ -383,6 +400,7 @@
   [t]
   (let [in (:in @t)]
     (swap! in (fn [m] (assoc m :closing? true)))
+    (ring! t)
     (when (and (:repl @in) (not= (:repl @in) (current-task))) (interrupt! (:repl @in)))
     nil))
 

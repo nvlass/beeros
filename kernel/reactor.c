@@ -21,7 +21,7 @@
 #include "mem_natives.h"
 #include "reactor_fds.h"
 
-#define NFDS (REACTOR_IRQ_FD0 + MEM_MAX_IRQS)
+#define NFDS (REACTOR_IRQ_FD0 + MEM_ALL_IRQS)
 
 struct Reactor {
     bool read[NFDS], write[NFDS];

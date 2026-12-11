@@ -189,7 +189,7 @@ Toolchain requirements (all installed by `scripts/setup-toolchain.sh`):
 
 Always loaded at boot (no build flag). Lets drivers be written entirely in beerlang.
 
-**Natives (18):**
+**Natives (20):**
 ```
 read8/16/32/64    (addr) → fixnum          volatile MMIO reads
 write8!/16!/32!/64! (addr val) → nil       volatile MMIO writes
@@ -202,6 +202,7 @@ irq-pending?      (n) → bool               non-blocking pending check
 irq-wait!         (n) → nil                park the task until IRQ n fires
 irq-done!         (n) → nil                let IRQ n through again (after telling the device)
 irq-raise!        (n) → nil                set IRQ n's bit from a task: wakes its irq-wait!er
+soft-irq / soft-irq-free! () / (n)         a software IRQ number (128-191): a doorbell between tasks
 ```
 
 **`lib/mem.beer` helpers (embedded, compiled at boot):**
@@ -350,7 +351,8 @@ VT100-subset emulator on the framebuffer; `/etc/init.beer` starts a REPL
 on it (`:console {:term ...}` in `/etc/beeros.edn`) as a background task
 next to the serial REPL, independent of it: it binds `*ns*`, `*out*`/`*err*`
 (a `beer.tty/capture-stream`, drained by the renderer; `kernel/console.c`
-buffers writes to its fd) and `beer.tty/*tty*`, takes the keyboard and its
+buffers writes to its fd and raises the terminal's soft IRQ, on which the
+renderer parks) and `beer.tty/*tty*`, takes the keyboard and its
 interrupt keys (`beer.tty/keyboard-interrupt` → `(interrupt! repl-task)`,
 survived by `(catch :interrupt e ...)`). docs/console.md "Two REPLs".
 

@@ -93,13 +93,6 @@ file system types are pluggable (`register-type!`). Next:
 - More Plan 9-ish files: `/srv` entries for actors (post a mailbox),
   `/dev/cons`-style windows, `/proc`-like task listing.
 
-### Terminal renderer: idle wakeups
-
-Input waits on interrupts (2026-12-11), but `beer.term`'s renderer checks
-for output every 10 ms (`render-idle-ms`), ~2-6% host CPU on an idle
-desktop. A channel or a doorbell from the capture stream's writes would
-let it park instead.
-
 ### beeros on a phone
 
 Not started. Notes, checklist and candidate devices: `docs/phone.md`

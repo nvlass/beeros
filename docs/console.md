@@ -119,6 +119,10 @@ Only the renderer task draws. Text reaches it two ways: `write!` queues
 it, and `attach-output!` adds a capture stream's slot (below) that it
 drains. The term atom belongs to the renderer (it draws while updating
 it, so no `swap!`, which may retry); other tasks touch only `(:in @t)`.
+With nothing to draw it parks on the terminal's `:bell`, a software IRQ
+(`beer.mem/soft-irq`) that `write!`, the capture streams and `close!`
+raise; an idle desktop costs ~0.6% host CPU in QEMU (2-6% when it polled
+every 10 ms, its fallback if no soft IRQ is free).
 Scrolling is one `beer.gfx/copy-rect!`, glyphs are `beer.gfx/blit-bits!`.
 
 ### Capture streams
@@ -126,7 +130,8 @@ Scrolling is one `beer.gfx/copy-rect!`, glyphs are `beer.gfx/blit-bits!`.
 `(beer.tty/capture-stream)` returns `[stream slot]`: an output stream
 whose bytes go into a buffer (`kernel/console.c`; its fd is one only
 beeros's `write()` knows) instead of the UART. `(take-output slot)`
-drains it, `(release-output! slot)` frees it. The term REPL binds `*out*`
+drains it, `(release-output! slot)` frees it, `(capture-notify! slot n)`
+raises software IRQ `n` on every write to it. The term REPL binds `*out*`
 and `*err*` to one and the renderer drains it, so whatever the REPL, its
 forms and the tasks they `spawn` print (bindings are inherited) lands on
 the terminal.

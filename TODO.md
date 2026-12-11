@@ -65,8 +65,10 @@ The contract a WM keeps is in docs/console.md "Writing another WM".
 Design for themes, the widget libraries (data and Swing-style models)
 and a swappable WM: docs/ui.md.
 
-- Maybe: `:console {:wm {:ns my.wm ...}}` in `/etc/beeros.edn` to pick
-  the WM namespace (its `start!`), so switching is a config edit.
+Done (2026-12-11): step 1 of docs/ui.md — `beer.ui.theme` (themes in
+`/lib/beer/themes/`, `:ui {:theme ...}`), `beer.wm` a front over
+`beer.wm.classic`, `:console {:wm {:ns ...}}`.
+
 - A widget library as a package (`beer.ui`?): buttons, lists, text
   fields, layout, drawing on a canvas surface and turning its `:events`
   into widget events. Not part of the WM, so it works under any WM and

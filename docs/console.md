@@ -160,10 +160,20 @@ kill ring.
 
 ## Window manager (`beer.wm`)
 
-`/lib/beer/wm.beer`, minimal in the spirit of wm2: overlapping windows,
-each a REPL on a `beer.term`, a title tab with a close box. `/etc/init.beer`
-starts it when `/etc/beeros.edn` has `:console {:wm {...}}` (the default;
-`:cols :rows :scale` for new windows), with one window open.
+`beer.wm` (`/lib/beer/wm.beer`) is a front: programs call it, and it
+forwards to the WM that is running, chosen by `:ns` in `/etc/beeros.edn`
+`:console {:wm {:ns beer.wm.classic ...}}` (the default; `:cols :rows
+:scale` for new windows). `/etc/init.beer` starts it with one window open.
+`(beer.wm/current)` names it, `@beer.wm/state` is its state.
+
+The one there is, `beer.wm.classic` (`/lib/beer/wm/classic.beer`), is
+minimal in the spirit of wm2: overlapping windows, each a REPL on a
+`beer.term`, a title tab with a close box. Its colours and frame sizes
+come from the theme (`beer.ui.theme`, `:ui {:theme ...}` in
+`/etc/beeros.edn`; docs/ui.md): `(beer.ui.theme/use! 'beer.themes.paper)`
+repaints the desktop and frames at once, frame sizes apply to windows
+opened after it, and a theme's `:paint :frame` replaces the frame
+painter.
 
 | | |
 |---|---|
@@ -225,13 +235,16 @@ use it:
 | `beer.gfx` (C) | surfaces, scaled copies, the owner map (`own!`, `owner-at`), `present!`, `fill-owned!`, the software cursor | `kernel/gfx.c`, `kernel/gfx_natives.c` |
 | `beer.input` | one queue of key, button, pointer and wheel events | `lib/input.beer` |
 | `beer.tty`, `beer.term` | a REPL that draws on any surface (`:surface :present`) and reads keys from a channel (`:keys`) | `lib/tty.beer`, `/lib/beer/term.beer` |
-| `beer.wm` | layout, stacking, focus, frames, routing input | `/lib/beer/wm.beer` |
+| `beer.ui.theme` | colours, metrics, painters (`:frame`) | `/lib/beer/ui/theme.beer` |
+| a WM | layout, stacking, focus, frames, routing input | `/lib/beer/wm/classic.beer` |
+| `beer.wm` | the front programs call; forwards to the running WM | `/lib/beer/wm.beer` |
 
-To try changes, edit `/lib/beer/wm.beer` and `(beer.reload/ns! 'beer.wm)`
-(`state` survives); list `beer.wm` under `:reload` in `/etc/beeros.edn`
-to keep them. A different WM is a package (or a file in `/lib/beer`)
-started from `/etc/init.beer` instead of `beer.wm/start!`. Either way it
-must keep this contract:
+To try changes, edit `/lib/beer/wm/classic.beer` and
+`(beer.reload/ns! 'beer.wm.classic)` (`state` survives); list it under
+`:reload` in `/etc/beeros.edn` to keep them. A different WM is a
+namespace (a file in `/lib/beer`, or a package) named by `:console {:wm
+{:ns my.wm}}`; `beer.wm/start!` requires it and calls its `start!` with
+the other options. It must keep this contract:
 
 - **It is the only reader of `beer.input/queue`.** Run one WM at a time;
   two would steal each other's events. It also routes
@@ -240,8 +253,8 @@ must keep this contract:
 - **It owns the screen.** Every window is a surface; the WM sets the
   owner map whenever the stacking changes, and windows only `present!`
   their own surface, so they can draw whenever they like.
-- **It provides the calls programs use by name**, as `beer.wm` (programs
-  `require` it), with the same options and results:
+- **It defines `state`**, an atom, and **the calls programs use by name**
+  (they call them through `beer.wm`), with the same options and results:
   - `(open! opts)` — a window with a terminal: a REPL, or `(:run opts)`
     run with the window's terminal as its console (`*out*`, `*tty*`);
     closes when that returns. `beer.pkg/start` and F1 help use it.

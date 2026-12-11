@@ -1,6 +1,6 @@
 # UI: themes, widget libraries, swappable WMs
 
-Design only; nothing here is built yet (2026-12-11). It builds on what
+Design; step 1 of "Order of work" is built (2026-12-11). It builds on what
 exists: `beer.gfx` surfaces, `beer.input` events, `beer.font`, and the
 WM contract and canvases in docs/console.md.
 

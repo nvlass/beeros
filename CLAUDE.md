@@ -81,7 +81,9 @@ beeros/
 │   └── gfx.beer       ← beerlang drawing library
 ├── rootfs/            ← root filesystem contents (etc/init.beer, etc/beeros.edn, lib/, bin/)
 │   └── lib/beer/      ← term.beer (beer.term: VT100 emulator + REPL), font.beer (PSF fonts),
-│                         wm.beer (beer.wm: window manager), help.beer (beer.help: docs browser),
+│                         wm.beer (beer.wm: front over the running WM), wm/classic.beer (the WM),
+│                         ui/theme.beer (beer.ui.theme), themes/ (classic, paper),
+│                         help.beer (beer.help: docs browser),
 │                         image.beer (beer.image: BMP), srv.beer (beer.srv: /srv named channels)
 ├── packages/<name>/   ← packages (beer.edn, src/, assets/) → /pkg/<name>.tar:
 │                         hello (sample), beermacs (editor, docs/beermacs.md), bounce (canvas demo)
@@ -356,8 +358,10 @@ renderer parks) and `beer.tty/*tty*`, takes the keyboard and its
 interrupt keys (`beer.tty/keyboard-interrupt` → `(interrupt! repl-task)`,
 survived by `(catch :interrupt e ...)`). docs/console.md "Two REPLs".
 
-**Window manager.** `beer.wm` (`rootfs/lib/beer/wm.beer`, `:console {:wm
-...}`, the default) puts each REPL in a window: its own `beer.gfx` surface,
+**Window manager.** `beer.wm` (`rootfs/lib/beer/wm.beer`) is a front that
+forwards to the WM named by `:console {:wm {:ns ...}}`; the one there is
+`beer.wm.classic` (`wm/classic.beer`, colours and frames from
+`beer.ui.theme`, `:ui {:theme ...}`; docs/ui.md). It puts each REPL in a window: its own `beer.gfx` surface,
 composited through a C owner map (`own!`, `present!`, `fill-owned!`;
 `kernel/gfx.c`), a software cursor (`cursor!`). The WM task alone reads
 `beer.input/queue` and feeds keys to the focused window's channel.

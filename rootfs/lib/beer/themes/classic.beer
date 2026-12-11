@@ -1,0 +1,12 @@
+;; beer.themes.classic — dark desktop, amber active tab (wm2-like)
+
+(ns beer.themes.classic)
+
+(def theme
+  {:name    "classic"
+   :colors  {:desktop        0x2E3440
+             :frame          0x000000
+             :frame-active   0xE5C07B
+             :frame-inactive 0x9097A0
+             :title-fg       0x000000}
+   :metrics {:border 1 :title-h 12}})

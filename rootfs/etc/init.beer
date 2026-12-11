@@ -34,6 +34,12 @@
 (def wm-opts   (get-in config [:console :wm]))
 (def term-opts (get-in config [:console :term]))
 
+;; :ui {:theme ns}: the look of the WM and the widgets (beer.ui.theme)
+(when (and (gfx?) (get-in config [:ui :theme]))
+  (try (require 'beer.ui.theme)
+       (beer.ui.theme/use! (get-in config [:ui :theme]))
+       (catch e (println (str "[beeros] theme: " (if (map? e) (:message e) (pr-str e)))))))
+
 (when (and wm-opts (gfx?))
   (require 'beer.wm)
   (beer.wm/start! (if (map? wm-opts) wm-opts {})))

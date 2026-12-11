@@ -5,10 +5,14 @@
  ;; Namespaces to reload from /lib at boot (after the built-in ones), so a
  ;; patched /lib/beer/tty.beer etc. survives a reboot: [beer.tty]
  :reload   []
- ;; On a screen: :wm, windows with REPLs (beer.wm; options :cols :rows
- ;; :scale for new windows), or :term, one full-screen REPL (beer.term;
- ;; :scale :cols :rows :x :y :fg :bg). :wm wins if both are set.
- :console  {:wm {:cols 48 :rows 14 :scale 2}}
+ ;; On a screen: :wm, windows with REPLs (beer.wm; :ns picks the window
+ ;; manager; options :cols :rows :scale for new windows), or :term, one
+ ;; full-screen REPL (beer.term; :scale :cols :rows :x :y :fg :bg). :wm
+ ;; wins if both are set.
+ :console  {:wm {:ns beer.wm.classic :cols 48 :rows 14 :scale 2}}
+ ;; The look (docs/ui.md): a namespace defining `theme`, from
+ ;; /lib/beer/themes (beer.themes.classic, beer.themes.paper)
+ :ui       {:theme beer.themes.classic}
  ;; Networking: :native false for the pure-beerlang checksum (slower,
  ;; readable); interface addresses (beer.net/configure!), here QEMU's user
  ;; network (make run NET=1). Interfaces that aren't there are skipped.

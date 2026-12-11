@@ -102,7 +102,7 @@
            (if (empty? args) (or (:args edn) []) args))))
 
 (defn wm-running? []
-  (try (not (nil? (:task @beer.wm/state))) (catch e false)))
+  (try (beer.wm/running?) (catch e false)))
 
 (defn start
   "Run a package like a program: in a task of its own, with fresh

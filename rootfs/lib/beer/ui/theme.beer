@@ -1,0 +1,68 @@
+;; beer.ui.theme — the look: colours, metrics, painters (docs/ui.md)
+;;
+;; A theme is a map; the WM and the widget libraries read the current one.
+;;   {:name "classic"
+;;    :colors  {:desktop :frame :frame-active :frame-inactive :title-fg ...}
+;;    :metrics {:border :title-h ...}
+;;    :paint   {:frame (fn [w focused? theme] ...) ...}}   ; optional
+;; A theme given to use! may be partial: what it leaves out comes from
+;; `default`. Themes are namespaces defining `theme` (/lib/beer/themes/),
+;; picked with :ui {:theme beer.themes.classic} in /etc/beeros.edn.
+;;
+;;   (beer.ui.theme/use! 'beer.themes.paper)     ; switch; windows repaint
+;;   (beer.ui.theme/color :frame-active)
+
+(ns beer.ui.theme)
+
+(def default
+  {:name    "default"
+   :colors  {:desktop        0x2E3440
+             :frame          0x000000
+             :frame-active   0xE5C07B
+             :frame-inactive 0x9097A0
+             :title-fg       0x000000}
+   :metrics {:border 1 :title-h 12}
+   :paint   {}})
+
+(defonce current (atom default))
+
+;; Called with the new theme after every use!, by key: the WM repaints.
+(defonce hooks (atom {}))
+
+(defn theme "The current theme." [] @current)
+
+(defn color "Colour k of the current theme." [k] (get-in @current [:colors k]))
+
+(defn metric "Metric k of the current theme." [k] (get-in @current [:metrics k]))
+
+(defn painter
+  "The current theme's painter for k, or dflt."
+  [k dflt]
+  (or (get-in @current [:paint k]) dflt))
+
+(defn on-change!
+  "Call (f theme) after each use!; registering under the same key replaces."
+  [key f]
+  (swap! hooks assoc key f)
+  nil)
+
+(defn complete
+  "Theme t with what it leaves out taken from default."
+  [t]
+  (assoc t
+         :colors  (merge (:colors default) (:colors t))
+         :metrics (merge (:metrics default) (:metrics t))
+         :paint   (merge (:paint default) (:paint t))))
+
+(defn use!
+  "Make t the current theme: a map, or the symbol of a namespace that
+  defines `theme` (required first). Runs the on-change! hooks."
+  [t]
+  (let [m (if (symbol? t)
+            (do (require t) (eval (symbol (str t "/theme"))))
+            t)
+        m (complete m)]
+    (reset! current m)
+    (doseq [[k f] @hooks]
+      (try (f m) (catch e (println (str "[theme] hook " k ": " (if (map? e) (:message e) (pr-str e)))))))
+    (:name m)))

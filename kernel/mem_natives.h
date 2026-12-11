@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-/* Register the beer.mem namespace and its 17 native primitives. */
+/* Register the beer.mem namespace and its 18 native primitives. */
 void mem_register_natives(void);
 
 /* Compile and run the embedded lib/mem.beer source (rmw32!, poll-set/clear32,

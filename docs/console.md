@@ -17,7 +17,7 @@ terminal with its own REPL implemented (`lib/tty.beer`,
 
 ## ttys (`beer.tty`)
 
-A tty is `{:name :read-key :write!}`. `:read-key` yields until there is a
+A tty is `{:name :read-key :write!}`. `:read-key` waits until there is a
 keystroke and returns one of
 
 ```clojure
@@ -34,7 +34,10 @@ The serial tty decodes VT100/xterm input: CSI and SS3 sequences, xterm
 modifier parameters (`ESC [1;5C` = C-Right), lone ESC by a 50 ms timeout,
 UTF-8, CR/LF/CRLF as one Enter. With `use-keyboard?` on (default) it also
 takes keystrokes from `beer.input` keyboards, so typing in the QEMU window
-reaches the REPL.
+reaches the REPL. With neither waiting it parks on the UART's interrupt
+(`beer.mem/uart-irq`, raised by every received byte); `beer.input/notify`
+rings the same bit with `beer.mem/irq-raise!`, so a keyboard event wakes
+it too. The idle prompt costs ~1% host CPU in QEMU (it was ~100%).
 
 ### Interrupt keys
 

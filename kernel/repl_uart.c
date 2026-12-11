@@ -36,6 +36,8 @@
 #include "blob_loader.h"
 #include "beer_libs.h"
 #include "console.h"
+#include "irq.h"
+#include "timer.h"
 #include "core_beer_blob.h"
 #include "reload_beer_blob.h"
 
@@ -129,11 +131,16 @@ static int uart_readline(char* buf, int max) {
             if ((unsigned char)c < 0x20) continue;  /* ignore other control chars */
             uart_putc(c);   /* echo */
             buf[i++] = c;
-        } else {
-            /* No char available — yield to scheduler */
-            if (global_scheduler) {
-                scheduler_run_one_tick(global_scheduler);
+        } else if (!global_scheduler || !scheduler_run_one_tick(global_scheduler)) {
+            /* Nothing to read or run: sleep until an interrupt (a byte) or
+             * 10 ms, the most a sleeping task's wakeup can be late here */
+            unsigned long s = irq_save();
+            if (!console_rx_ready()) {
+                timer_arm_us(10000);
+                cpu_wait();
+                timer_disarm();
             }
+            irq_restore(s);
         }
     }
     buf[i] = '\0';

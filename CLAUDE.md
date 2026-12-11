@@ -189,7 +189,7 @@ Toolchain requirements (all installed by `scripts/setup-toolchain.sh`):
 
 Always loaded at boot (no build flag). Lets drivers be written entirely in beerlang.
 
-**Natives (17):**
+**Natives (18):**
 ```
 read8/16/32/64    (addr) → fixnum          volatile MMIO reads
 write8!/16!/32!/64! (addr val) → nil       volatile MMIO writes
@@ -201,6 +201,7 @@ irq-enable!       (n prio) → nil           enable IRQ n (PLIC/GIC); held off e
 irq-pending?      (n) → bool               non-blocking pending check
 irq-wait!         (n) → nil                park the task until IRQ n fires
 irq-done!         (n) → nil                let IRQ n through again (after telling the device)
+irq-raise!        (n) → nil                set IRQ n's bit from a task: wakes its irq-wait!er
 ```
 
 **`lib/mem.beer` helpers (embedded, compiled at boot):**
@@ -291,7 +292,7 @@ Interface and backends: `docs/input.md` (networking plans: `docs/network.md`).
 Backends call `beer.input/emit!`; consumers use `poll-event` (non-blocking),
 `wait-event` (yields), `down?`, `key->char`. `lib/virtio_input.beer` probes
 virtio-input devices at boot, names them `kbd0`/`mouse0`/`tablet0`, and
-spawns one polling task each (they run while the REPL waits on the UART).
+spawns one task each, sleeping on the device IRQ between reports.
 `make run-gfx` attaches a virtio keyboard + mouse. For headless tests use
 `scripts/qemu-drive.py` (monitor `sendkey`/`mouse_move`, QMP
 `input-send-event`); `-monitor unix:` paths in the scratchpad are too long
@@ -325,7 +326,10 @@ Design and keys: `docs/console.md`. The REPL reads every form through
 (`beer.lineedit/enabled?` false) and uses its C reader, `(beer.lineedit/enable!)`
 re-enables. Editor forms skip the C bracket check (the editor knows `\(`
 char literals, the C check doesn't). The serial tty decodes VT100/xterm
-input and also accepts `beer.input` keyboards.
+input and also accepts `beer.input` keyboards; with neither it parks on
+the UART IRQ (`beer.mem/uart-irq`, raised by every received byte), and
+`beer.input/notify` rings the same bit (`irq-raise!`) for keyboard events.
+The C fallback reader (`uart_readline`) sleeps in `wfi` for up to 10 ms.
 
 **Interrupts.** UART receive is interrupt-driven (`kernel/console.c`: ring
 buffer, `uart_rx_isr` in the board HAL; PLIC IRQ 10, GIC ID 33 on virt-armv7). `Ctrl-\`, a serial

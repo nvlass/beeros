@@ -18,6 +18,10 @@ void console_rx(uint8_t b, bool is_break);
 /* Next received byte; 1 if there was one */
 int console_getc_nonblock(char* c);
 
+/* Whether a received byte may be waiting (always true without receive
+ * interrupts: then only polling can tell) */
+int console_rx_ready(void);
+
 /* Set while the REPL reads a line: Ctrl-C is then an editing key, not an
  * interrupt */
 void console_set_reading(bool reading);

@@ -105,6 +105,13 @@ interrupt clearing) or the line editor's redraw racing the UART ring.
 virt-riscv doesn't do it. Seen also with "k" lines (2026-12-11): one run in
 four of a 6-line script with ~110-character lines, no device IRQ enabled.
 
+### Terminal renderer: idle wakeups
+
+Input waits on interrupts (2026-12-11), but `beer.term`'s renderer checks
+for output every 10 ms (`render-idle-ms`), ~2-6% host CPU on an idle
+desktop. A channel or a doorbell from the capture stream's writes would
+let it park instead.
+
 ### beeros on a phone
 
 Not started. Notes, checklist and candidate devices: `docs/phone.md`

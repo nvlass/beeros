@@ -42,6 +42,7 @@
 #include "irq.h"
 #include "mem_natives.h"
 #include "virtio_mmio.h"
+#include "uart.h"
 #include "blob_loader.h"
 #include "reactor_fds.h"
 
@@ -232,6 +233,18 @@ static Value native_mem_irq_enable(VM* vm, int argc, Value* argv) {
     return VALUE_NIL;
 }
 
+/* (mem/irq-raise! n) — set IRQ n's pending bit from a task, as if it had
+ * fired: wakes its irq-wait!er (a doorbell, e.g. for a second source of
+ * input). The controller isn't touched. */
+static Value native_mem_irq_raise(VM* vm, int argc, Value* argv) {
+    (void)vm;
+    if (argc < 1 || !is_fixnum(argv[0])) return VALUE_NIL;
+    int n = (int)untag_fixnum(argv[0]);
+    if (n <= 0 || n >= MAX_IRQS) return VALUE_NIL;
+    irq_pending[n] = 1;
+    return VALUE_NIL;
+}
+
 /* (mem/irq-done! n) — let IRQ n through again after it fired. Call it once
  * the device has been told (its line dropped); still raised, it fires again
  * at once. */
@@ -295,6 +308,7 @@ static const NativeDoc beer_mem_docs[] = {
     { "irq-register!", "([n f])", "Store fn f as the handler for interrupt n (called by irq-listen!)." },
     { "irq-handler", "([n])", "The handler stored for interrupt n, or nil." },
     { "irq-enable!", "([n prio])", "Enable interrupt n at priority prio in the board's interrupt controller. Each time it fires it is held off until (irq-done! n)." },
+    { "irq-raise!", "([n])", "Set interrupt n's pending bit as if it had fired, waking its irq-wait!er; the interrupt controller isn't touched." },
     { "irq-done!", "([n])", "Let interrupt n through again, once the device has been told (acknowledged); if it is still raised it fires again at once." },
     { "irq-pending?", "([n])", "Has interrupt n fired since it was last waited for? Never blocks." },
     { "irq-wait!", "([n])", "Wait until interrupt n fires (the task parks; others run, or the CPU idles), then clear it." },
@@ -326,6 +340,7 @@ void mem_register_natives(void) {
     reg(ns, "irq-pending?",   native_mem_irq_pending);
     reg(ns, "irq-wait!",      native_mem_irq_wait);
     reg(ns, "irq-done!",      native_mem_irq_done);
+    reg(ns, "irq-raise!",     native_mem_irq_raise);
 
     /* The board, for the libraries' board-specific constants */
     def_value(ns, "board",              string_from_cstr(BEEROS_BOARD));
@@ -333,6 +348,7 @@ void mem_register_natives(void) {
     def_value(ns, "virtio-mmio-stride", make_fixnum((int64_t)VIRTIO_MMIO_STRIDE));
     def_value(ns, "virtio-mmio-slots",  make_fixnum(VIRTIO_MMIO_SLOTS));
     def_value(ns, "virtio-mmio-irq0",   make_fixnum(VIRTIO_MMIO_IRQ0));
+    def_value(ns, "uart-irq",           make_fixnum(UART_IRQ));
     def_value(ns, "irqs?",              IRQ_CONTROLLER ? VALUE_TRUE : VALUE_FALSE);
 }
 

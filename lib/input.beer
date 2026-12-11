@@ -37,6 +37,10 @@
 ;; beer.tty installs the interrupt keys here
 (defonce intercept (atom nil))
 
+;; Called with no arguments after each event is queued: lets a reader
+;; that also waits on something else (the serial tty) wake up.
+(defonce notify (atom nil))
+
 (defn emit!
   "Queue ev. Key events get :mods, the modifiers held when the key moved,
   so consumers that read the queue later still see the right shift state."
@@ -48,7 +52,8 @@
       (let [k (if (= t :key) (:key ev) (:button ev))]
         (swap! held (fn [h] (if (:down? ev) (conj h k) (disj h k))))))
     (when (not (and f (f ev)))
-      (offer! queue ev)))
+      (offer! queue ev)
+      (let [n @notify] (when n (n)))))
   nil)
 
 (defn poll-event

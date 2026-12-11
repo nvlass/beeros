@@ -164,12 +164,20 @@
           (or (event->keystroke ev) (recur)))))))
 
 ;; ── the serial tty ────────────────────────────────────────────────────────
+;; With nothing to read it parks on the UART's interrupt, which every
+;; received byte raises; a beer.input event rings the same bit
+;; (beer.input/notify), so keyboard keys wake it too.
+
+(defn wait-input! []
+  (if beer.mem/irqs? (beer.mem/irq-wait! beer.mem/uart-irq) (yield)))
+
+(reset! beer.input/notify (fn [] (beer.mem/irq-raise! beer.mem/uart-irq)))
 
 (defn serial-read-key []
   (loop []
     (let [b (uart-byte)
           k (if b (decode b) (keyboard-keystroke))]
-      (if k k (do (yield) (recur))))))
+      (if k k (do (wait-input!) (recur))))))
 
 ;; The serial terminal's size, for the line editor's wrapping and full-
 ;; screen programs (we can't ask the terminal yet):

@@ -46,10 +46,12 @@ per device; QEMU drops events when none is free. `down?` comes from a held-keys 
 updated on every key/button event, so a game can poll state instead of
 consuming events.
 
-Backends run as tasks (`spawn`) that poll their device and `yield`; the
-REPL yields while waiting for UART input, so they keep running at the
-prompt. Interrupt-driven delivery (`irq-wait!`) can replace the polling
-later without changing the interface.
+Backends run as tasks (`spawn`). virtio-input's drains its device, then
+sleeps on the device's interrupt (`wait!`: acknowledge, `irq-done!`,
+`irq-wait!` unless events are already there); with no interrupt
+controller (`beer.mem/irqs?` false) it polls and yields. After queueing
+an event `emit!` calls `beer.input/notify`, which the serial tty sets to
+wake its key reader (below).
 
 ## Backends
 
@@ -82,5 +84,5 @@ for tablet positions). `scripts/qemu-drive.py` scripts both alongside REPL
 input. Devices are named by kind in slot order: `kbd0`, `mouse0`,
 `tablet0` (a tablet also reports a rel wheel, so abs is checked first).
 
-Polling tasks cost nothing measurable: a 200k-iteration loop and a
+When they polled (before 2026-12-11), the tasks cost nothing measurable: a 200k-iteration loop and a
 400 KB ext2 read time the same with and without keyboard + mouse attached.

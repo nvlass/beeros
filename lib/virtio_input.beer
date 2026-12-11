@@ -168,11 +168,20 @@
 ;; Each attach! starts a new generation; older polling tasks see it and exit.
 (defonce generation (atom 0))
 
+(defn wait!
+  "Park until the device may have events: acknowledge its interrupt, let
+  it through again, and wait for it unless events are already there."
+  [d]
+  (beer.virtio/ack! (:base d))
+  (beer.mem/irq-done! (:irq d))
+  (when (not (beer.virtio/used? (:q d)))
+    (beer.mem/irq-wait! (:irq d))))
+
 (defn run-loop [d gen]
   (loop []
     (when (= @generation gen)
       (poll! d)
-      (yield)
+      (if beer.mem/irqs? (wait! d) (yield))
       (recur))))
 
 (defn stop! []
@@ -191,6 +200,7 @@
               i    (get counts kind 0)
               nm   (str (get {:keyboard "kbd" :mouse "mouse" :tablet "tablet"} kind) i)
               d    (assoc info :name nm)]
+          (when beer.mem/irqs? (beer.mem/irq-enable! (:irq d) 1))
           (beer.input/register-device! (dissoc d :q :pending))
           (spawn run-loop d gen)
           (recur (rest bases) (assoc counts kind (inc i)))))))

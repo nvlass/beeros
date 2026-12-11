@@ -72,6 +72,10 @@ int console_getc_nonblock(char* c) {
     return 1;
 }
 
+int console_rx_ready(void) {
+    return !irq_mode || ring_head != ring_tail;
+}
+
 void console_set_reading(bool r) { reading = r; }
 
 void console_init(void) {

@@ -56,9 +56,10 @@
   (or (get-in @current [:paint k]) dflt))
 
 (defn on-change!
-  "Call (f theme) after each use!; registering under the same key replaces."
+  "Call (f theme) after each use!; registering under the same key
+  replaces, f nil removes."
   [key f]
-  (swap! hooks assoc key f)
+  (if f (swap! hooks assoc key f) (swap! hooks dissoc key))
   nil)
 
 (defn complete

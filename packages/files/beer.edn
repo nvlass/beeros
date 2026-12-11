@@ -1,0 +1,6 @@
+{:name        "files"
+ :version     "0.1.0"
+ :description "A file browser on beer.ui: click to open, .. to go up, a path and Enter"
+ :paths       ["src"]
+ :main        files.core
+ :terminal    false}

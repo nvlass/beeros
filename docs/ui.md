@@ -1,6 +1,6 @@
 # UI: themes, widget libraries, swappable WMs
 
-Design; steps 1 and 2 of "Order of work" are built (2026-12-11). It builds on what
+Design; steps 1 to 3 of "Order of work" are built (2026-12-11). It builds on what
 exists: `beer.gfx` surfaces, `beer.input` events, `beer.font`, and the
 WM contract and canvases in docs/console.md.
 
@@ -309,6 +309,35 @@ repaints only the widgets that use the ones that changed. Our trees are
 small enough that re-running a sub fn is cheap; re-frame's signal graph
 and caching layers aren't needed.
 
+### Built (step 3)
+
+`beer.ui` (`/lib/beer/ui.beer`):
+
+| call | does |
+|---|---|
+| `(window! view opts)` | opens a canvas and starts the window's task; `view` is a tree or `(fn [app] tree)`; opts `:app :events :on-close :title :x :y :scale :fullscreen :w :h` (size defaults to the view's preferred size) |
+| `(reg-event k f)`, `:events {k f}` | handlers `(f app ev) → app`; a window's own map first |
+| `(reg-sub k f)`, `(sub k & args)` | named views of the app state, read inside a view fn |
+| `(dispatch! w ev)`, `(close! w)` | from any task, through the window's channel |
+| `(state w)`, `(watch w k f)`, `(window id)` | read the state; `(f old new)` when sub k changes |
+
+The view fn is how the tree changes: after every event that changed
+`:app` it runs again (with `*app*` bound for `sub`); if the tree
+differs, widgets are rebuilt by id, keeping what a widget changed itself
+(its cursor; options it wasn't given) and taking the tree's options, and
+the window is laid out and painted again. Otherwise only the dirty
+widgets and the ones bound to `:app` are repainted. Built-in events:
+`[:ui/set path v]`, `[:ui/focus id]`, `[:ui/close]`. A theme change
+re-lays out and repaints every window.
+
+The canvas has a fixed size, so a theme with bigger metrics can leave
+too little room: `:grow` children then shrink, and children that still
+don't fit get no rect (not painted, not hit).
+
+Demo: the `files` package (`(beer.pkg/run "files")`, or `start`), a
+file browser: `..`, a path field (Enter goes there), a page of entries,
+Prev/Next.
+
 ### One click, end to end
 
 1. Mouse down over "Two": the hit test gives `:b2`; `:press :b2`; `:b2`
@@ -414,6 +443,9 @@ FRP-flavoured part. Worth reading before building:
   REPL-centred OS, later, on top of either library.
 
 ## Open questions
+
+- Where themes live: `beer.themes.*` now; maybe `beer.ui.themes.*`
+  (they style widgets and the WM alike, and `beer.ui.theme` reads them).
 
 - Window resizing: canvases have a fixed size today. Layout handles any
   rect; the WM would need a resize event (`{:type :resize :w :h}`) and a

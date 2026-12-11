@@ -69,6 +69,8 @@ Done (2026-12-11): step 1 of docs/ui.md — `beer.ui.theme` (themes in
 `/lib/beer/themes/`, `:ui {:theme ...}`), `beer.wm` a front over
 `beer.wm.classic`, `:console {:wm {:ns ...}}`. Step 2: `beer.ui.core`
 (layout, hit testing, focus, `step`, painting; label, button, text).
+Step 3: `beer.ui` (`window!`, view fns, `reg-event`/`reg-sub`, `watch`,
+`dispatch!`) and the `files` package.
 
 - A widget library as a package (`beer.ui`?): buttons, lists, text
   fields, layout, drawing on a canvas surface and turning its `:events`

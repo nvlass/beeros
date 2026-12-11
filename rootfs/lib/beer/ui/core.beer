@@ -130,22 +130,27 @@
             sizes (vec (map (fn [c] (pref st c theme)) cs))
             main (fn [s] (if r? (first s) (second s)))
             avail (- (if r? rw rh) (* 2 pad) (* sp (dec n)))
-            extra (max 0 (- avail (reduce + 0 (map main sizes))))
+            extra (- avail (reduce + 0 (map main sizes)))   ; < 0: too little room
             grows (vec (map (fn [c] (get (widget st c) :grow 0)) cs))
             gsum (reduce + 0 grows)
             cross (- (if r? rh rw) (* 2 pad))]
+        ;; a child that doesn't fit gets no rect: not painted, not hit
         (loop [i 0 pos (if r? (+ x pad) (+ y pad)) acc acc]
-          (if (= i n)
+          (if (or (= i n) (> pos (- (if r? (+ x rw) (+ y rh)) pad)))
             acc
-            (let [m (+ (main (nth sizes i))
-                       (if (> gsum 0) (quot (* extra (nth grows i)) gsum) 0))
+            (let [m (max 0 (+ (main (nth sizes i))
+                              (if (> gsum 0) (quot (* extra (nth grows i)) gsum) 0)))
                   r (if r? [pos (+ y pad) m cross] [(+ x pad) pos cross m])]
-              (recur (inc i) (+ pos m sp) (place st (nth cs i) r theme acc)))))))))
+              (recur (inc i) (+ pos m sp)
+                     (if (> (+ pos m) (- (if r? (+ x rw) (+ y rh)) pad))
+                       acc
+                       (place st (nth cs i) r theme acc))))))))))
 
 (defn layout
   "st with :layout computed for the rect [x y w h]: rows and columns give
   each child its preferred size along the axis, plus a share of what is
-  left by :grow weight, and the full size across it."
+  left by :grow weight (or minus a share of what is missing), and the
+  full size across it."
   ([st rect] (layout st rect (beer.ui.theme/theme)))
   ([st rect theme]
    (assoc st :layout (place st (:root st) rect theme {}))))
@@ -386,11 +391,16 @@
   (let [f (font theme) pad (padding w theme)]
     [(+ (* 2 pad) extra (* (:width f) (count (get w :text (get w :label ""))))) (+ (* 2 pad) extra (:height f))]))
 
-(defn centered-text! [surf w [x y rw rh] s color theme]
+(defn centered-text!
+  "s centred in the rect, or from the left (after the padding) when the
+  widget has :align :left."
+  [surf w [x y rw rh] s color theme]
   (let [f (font theme)
-        n (quot (max 0 (- rw 2)) (:width f))
-        tw (* (:width f) (min n (count s)))]
-    (text! surf f (+ x (quot (- rw tw) 2)) (+ y (quot (- rh (:height f)) 2)) s color n)))
+        pad (padding w theme)
+        n (quot (max 0 (- rw 2 (if (= (:align w) :left) (* 2 pad) 0))) (:width f))
+        tw (* (:width f) (min n (count s)))
+        tx (if (= (:align w) :left) (+ x pad 1) (+ x (quot (- rw tw) 2)))]
+    (text! surf f tx (+ y (quot (- rh (:height f)) 2)) s color n)))
 
 (defn paint-container [surf w [x y rw rh] vis theme]
   (beer.gfx/fill-rect-on! surf x y rw rh (or (:bg w) (col theme (if (= (:kind w) :panel) :panel-bg :bg))))

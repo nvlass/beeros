@@ -1,0 +1,86 @@
+;; files — a file browser on beer.ui (docs/ui.md, library A's demo)
+;;
+;; Click a directory to open it, ".." to go up, a file to see its size
+;; and first line; type a path and Enter to go there. Prev/Next page.
+
+(ns files.core
+  (:require [beer.ui :as ui]))
+
+(def page-size 10)
+
+(defn join [dir name] (if (= dir "/") (str "/" name) (str dir "/" name)))
+
+(defn parent [path]
+  (let [parts (vec (filter (fn [s] (not= s "")) (beer.string/split path "/")))]
+    (if (<= (count parts) 1) "/" (str "/" (beer.string/join "/" (pop parts))))))
+
+(defn dir? [path] (= :dir (:type (beer.fs/stat path))))
+
+(defn listing
+  "Entries of dir: [{:name :dir?}], directories first."
+  [dir]
+  (let [es (map (fn [n] {:name n :dir? (try (dir? (join dir n)) (catch e false))})
+                (beer.fs/ls dir))]
+    (vec (concat (sort-by :name (filter :dir? es))
+                 (sort-by :name (filter (fn [e] (not (:dir? e))) es))))))
+
+(defn go [app path]
+  (try
+    (assoc app :path path :input path :entries (listing path) :page 0
+           :status (str (count (beer.fs/ls path)) " entries"))
+    (catch e (assoc app :status (str path ": " (if (map? e) (:message e) (pr-str e)))))))
+
+(defn first-line [s]
+  (let [ls (beer.string/split s "\n")] (if (empty? ls) "" (first ls))))
+
+(defn show-file [app path]
+  (let [st (beer.fs/stat path)]
+    (assoc app :status
+           (str (:size st) " bytes: "
+                (try (first-line (beer.fs/slurp path)) (catch e "(not text)"))))))
+
+(defn pages [app] (max 1 (quot (+ (count (:entries app)) page-size -1) page-size)))
+
+(def events
+  {:open (fn [app [_ e]]
+           (let [p (join (:path app) (:name e))]
+             (if (:dir? e) (go app p) (show-file app p))))
+   :up   (fn [app _] (go app (parent (:path app))))
+   :go   (fn [app [_ path]] (go app path))
+   :page (fn [app [_ d]] (assoc app :page (max 0 (min (dec (pages app)) (+ (:page app) d)))))
+   :quit (fn [app _] app)})
+
+(defn entry-buttons [app]
+  (let [es (vec (take page-size (drop (* page-size (:page app)) (:entries app))))]
+    (loop [i 0 acc []]
+      (if (= i page-size)
+        acc
+        (let [e (get es i)]
+          (recur (inc i)
+                 (conj acc
+                       (if e
+                         [:button {:id [:entry i] :align :left
+                                   :label (str (:name e) (if (:dir? e) "/" ""))
+                                   :on-click [:open e]}]
+                         [:label {:id [:entry i] :text ""}]))))))))
+
+(defn view [app]
+  [:window {:id :w}
+   [:row {:id :top :padding 0}
+    [:button {:id :up :label ".." :on-click [:up]}]
+    [:text {:id :path :bind [:input] :grow 1 :cols 24 :on-submit [:go]}]]
+   [:column {:id :list :padding 0 :spacing 2 :grow 1}
+    (entry-buttons app)]
+   [:row {:id :bottom :padding 0}
+    [:button {:id :prev :label "<" :on-click [:page -1] :disabled? (= 0 (:page app))}]
+    [:label {:id :info :grow 1
+             :text (str "page " (inc (:page app)) "/" (pages app))}]
+    [:button {:id :next :label ">" :on-click [:page 1]
+              :disabled? (>= (inc (:page app)) (pages app))}]]
+   [:label {:id :status :text (:status app)}]])
+
+(defn -main
+  "Open the browser at path (default /)."
+  [& args]
+  (ui/window! view {:title "files" :app (go {} (or (first args) "/")) :events events})
+  nil)

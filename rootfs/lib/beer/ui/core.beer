@@ -1,0 +1,504 @@
+;; beer.ui.core — widgets as data: tree, layout, hit testing, focus,
+;; events, painting (docs/ui.md "The shared core")
+;;
+;; A window's state is one map:
+;;   {:root id :focus id :hover id :press id
+;;    :widgets {id {:kind k :parent id :children [ids] ...}}
+;;    :layout  {id [x y w h]}
+;;    :app     {...}}
+;; built from a hiccup-like tree by `state`. Everything here is a pure
+;; function of that map except paint!, which draws it on a surface.
+;;
+;;   (def st (layout (state [:column {:id :main}
+;;                            [:text {:id :name}]
+;;                            [:button {:id :ok :label "OK" :on-click [:ok]}]])
+;;                   [0 0 200 80]))
+;;   (step st {:type :button :button :left :down? true :x 20 :y 40})
+;;   ; => {:state st2 :msgs [] :dirty #{:ok}}
+;;
+;; Widget kinds (reg-kind!) are maps: :on-event (fn [w ev app] -> [w'
+;; msgs], or [w nil] to pass ev to the parent), :size (fn [w theme] ->
+;; [w h]), :paint (fn [surf w rect visual theme]), :focusable?.
+
+(ns beer.ui.core
+  (:require [beer.ui.theme] [beer.font]))
+
+;; ── kinds ─────────────────────────────────────────────────────────────────
+
+(defonce kinds (atom {}))
+
+(defn reg-kind!
+  "Register (or replace) widget kind k: every window uses it from its
+  next event or paint."
+  [k m]
+  (swap! kinds assoc k m)
+  k)
+
+(defn kind [w] (get @kinds (:kind w)))
+
+(defn widget [st id] (get-in st [:widgets id]))
+
+;; ── the tree ──────────────────────────────────────────────────────────────
+
+(defn element? [x] (and (vector? x) (keyword? (first x))))
+
+(defn children-of
+  "The child elements of an element's body: nested seqs spliced, nils and
+  strings dropped."
+  [xs]
+  (reduce (fn [acc c]
+            (cond (nil? c) acc
+                  (string? c) acc
+                  (element? c) (conj acc c)
+                  :else (into acc (children-of c))))
+          [] xs))
+
+(defn add-element [acc el parent]           ; acc {:widgets :n} -> [acc id]
+  (let [k (first el)
+        o (if (map? (second el)) (second el) {})
+        body (if (map? (second el)) (drop 2 el) (rest el))
+        id (or (:id o) [:auto (:n acc)])
+        acc (assoc acc :n (inc (:n acc)))
+        texts (filter string? body)
+        [acc ids] (reduce (fn [[acc ids] c]
+                            (let [[acc cid] (add-element acc c id)] [acc (conj ids cid)]))
+                          [acc []] (children-of body))
+        w (assoc o :kind k :id id :parent parent)
+        w (if (and (nil? (:text w)) (not (empty? texts))) (assoc w :text (apply str texts)) w)
+        w (if (empty? ids) w (assoc w :children ids))]
+    [(assoc-in acc [:widgets id] w) id]))
+
+(defn state
+  "A window state from a tree [kind {opts} & children] (opts optional;
+  children may be seqs; a string child is the :text). Ids not given are
+  [:auto n]. app is the initial :app."
+  ([tree] (state tree {}))
+  ([tree app]
+   (let [[acc root] (add-element {:widgets {} :n 0} tree nil)]
+     {:root root :focus nil :hover nil :press nil
+      :widgets (:widgets acc) :layout {} :app app})))
+
+(defn preorder [st id]
+  (cons id (mapcat (fn [c] (preorder st c)) (:children (widget st id)))))
+
+;; ── fonts and metrics ─────────────────────────────────────────────────────
+
+(def builtin-font (beer.font/builtin))
+(defonce fonts (atom {}))
+
+(defn font
+  "The theme's font (loaded once per path), or the built-in 8x8."
+  [theme]
+  (let [p (:font theme)]
+    (if (nil? p)
+      builtin-font
+      (or (get @fonts p)
+          (let [f (beer.font/load-psf p)] (swap! fonts assoc p f) f)))))
+
+(defn padding [w theme] (get w :padding (or (get-in theme [:metrics :padding]) 4)))
+(defn spacing [w theme] (get w :spacing (or (get-in theme [:metrics :spacing]) 4)))
+(defn row? [w] (= :row (or (:layout w) (when (= (:kind w) :row) :row) :column)))
+
+;; ── layout ────────────────────────────────────────────────────────────────
+
+(defn pref
+  "Preferred [w h] of widget id: a container from its children, a leaf
+  from its kind's :size; :width / :height on the widget win."
+  [st id theme]
+  (let [w (widget st id)
+        cs (:children w)
+        [pw ph] (if (empty? cs)
+                  (let [f (:size (kind w))] (if f (f w theme) [0 0]))
+                  (let [r? (row? w) pad (padding w theme) sp (spacing w theme)
+                        sizes (map (fn [c] (pref st c theme)) cs)
+                        mains (reduce + 0 (map (fn [s] (if r? (first s) (second s))) sizes))
+                        cross (reduce max 0 (map (fn [s] (if r? (second s) (first s))) sizes))
+                        m (+ mains (* sp (dec (count cs))) (* 2 pad))
+                        c (+ cross (* 2 pad))]
+                    (if r? [m c] [c m])))]
+    [(get w :width pw) (get w :height ph)]))
+
+(defn place [st id rect theme acc]
+  (let [acc (assoc acc id rect)
+        w (widget st id)
+        cs (:children w)]
+    (if (empty? cs)
+      acc
+      (let [[x y rw rh] rect
+            r? (row? w) pad (padding w theme) sp (spacing w theme)
+            n (count cs)
+            sizes (vec (map (fn [c] (pref st c theme)) cs))
+            main (fn [s] (if r? (first s) (second s)))
+            avail (- (if r? rw rh) (* 2 pad) (* sp (dec n)))
+            extra (max 0 (- avail (reduce + 0 (map main sizes))))
+            grows (vec (map (fn [c] (get (widget st c) :grow 0)) cs))
+            gsum (reduce + 0 grows)
+            cross (- (if r? rh rw) (* 2 pad))]
+        (loop [i 0 pos (if r? (+ x pad) (+ y pad)) acc acc]
+          (if (= i n)
+            acc
+            (let [m (+ (main (nth sizes i))
+                       (if (> gsum 0) (quot (* extra (nth grows i)) gsum) 0))
+                  r (if r? [pos (+ y pad) m cross] [(+ x pad) pos cross m])]
+              (recur (inc i) (+ pos m sp) (place st (nth cs i) r theme acc)))))))))
+
+(defn layout
+  "st with :layout computed for the rect [x y w h]: rows and columns give
+  each child its preferred size along the axis, plus a share of what is
+  left by :grow weight, and the full size across it."
+  ([st rect] (layout st rect (beer.ui.theme/theme)))
+  ([st rect theme]
+   (assoc st :layout (place st (:root st) rect theme {}))))
+
+;; ── hit testing and focus ─────────────────────────────────────────────────
+
+(defn inside? [r x y]
+  (let [[rx ry rw rh] r]
+    (and r (>= x rx) (>= y ry) (< x (+ rx rw)) (< y (+ ry rh)))))
+
+(defn hit-from [st id x y]
+  (when (inside? (get-in st [:layout id]) x y)
+    (or (some (fn [c] (hit-from st c x y)) (reverse (:children (widget st id))))
+        id)))
+
+(defn hit
+  "The deepest widget under (x,y): children before parents, later
+  siblings first."
+  [st x y]
+  (hit-from st (:root st) x y))
+
+(defn focusable? [st id]
+  (let [w (widget st id)]
+    (and w (:focusable? (kind w)) (not (:disabled? w)))))
+
+(defn focus-order [st]
+  (vec (filter (fn [id] (focusable? st id)) (preorder st (:root st)))))
+
+(defn next-focus
+  "The focusable widget after id in tree order (d 1) or before it (d -1),
+  wrapping; the first one if id isn't focusable."
+  [st id d]
+  (let [o (focus-order st) n (count o)]
+    (when (> n 0)
+      (let [i (loop [i 0] (cond (= i n) nil (= (nth o i) id) i :else (recur (inc i))))]
+        (if (nil? i) (first o) (nth o (mod (+ i d) n)))))))
+
+(defn visual
+  "The set of #{:focused :hover :pressed :disabled} that applies to id."
+  [st id]
+  (reduce (fn [s [k on?]] (if on? (conj s k) s))
+          #{}
+          [[:focused (= id (:focus st))]
+           [:hover (= id (:hover st))]
+           [:pressed (and (= id (:press st)) (= id (:hover st)))]
+           [:disabled (:disabled? (widget st id))]]))
+
+(defn value
+  "A widget's value: its :bind path in :app, else its :text."
+  [st w]
+  (if (:bind w) (or (get-in (:app st) (:bind w)) "") (get w :text "")))
+
+;; ── events ────────────────────────────────────────────────────────────────
+
+;; Events a widget can answer with an event vector of its own, given as an
+;; option on the instance; they don't bubble.
+(def hooks {:enter :on-enter :leave :on-leave :focus :on-focus :blur :on-blur})
+
+(defn deliver
+  "Run ev through widget id's :on-event, then its parents' while each
+  returns nil messages. -> [st msgs handled?]"
+  [st id ev]
+  (let [own? (contains? hooks (:type ev))]
+    (loop [id id]
+      (let [w (widget st id)]
+        (if (nil? w)
+          [st [] false]
+          (let [h (:on-event (kind w))
+                hook (get w (get hooks (:type ev)))
+                ev2 (let [r (get-in st [:layout id])]
+                      (if (and r (:x ev))
+                        (assoc ev :rect r :rx (- (:x ev) (first r)) :ry (- (:y ev) (second r)))
+                        ev))
+                [w2 ms] (if h (h w ev2 (:app st)) [w nil])
+                ms (if hook (cons hook (or ms [])) ms)]
+            (cond (not (nil? ms)) [(assoc-in st [:widgets id] w2) (vec ms) true]
+                  own? [st [] false]
+                  :else (recur (:parent w)))))))))
+
+(defn send
+  "Deliver ev to id inside a step's context {:state :msgs :dirty :handled?}."
+  [ctx id ev]
+  (if (nil? id)
+    (assoc ctx :handled? false)
+    (let [st (:state ctx)
+          [st2 ms handled?] (deliver st id ev)
+          changed (filter (fn [i] (not= (widget st i) (widget st2 i))) (keys (:widgets st2)))]
+      (assoc ctx :state st2 :handled? handled?
+             :msgs (into (:msgs ctx) ms)
+             :dirty (into (:dirty ctx) changed)))))
+
+(defn dirty [ctx & ids]
+  (assoc ctx :dirty (into (:dirty ctx) (filter (fn [i] (not (nil? i))) ids))))
+
+(defn set-hover [ctx id]
+  (let [old (:hover (:state ctx))]
+    (if (= old id)
+      ctx
+      (-> ctx
+          (send old {:type :leave})
+          (assoc-in [:state :hover] id)
+          (send id {:type :enter})
+          (dirty old id)))))
+
+(defn set-focus [ctx id]
+  (let [old (:focus (:state ctx))]
+    (if (= old id)
+      ctx
+      (-> ctx
+          (send old {:type :blur})
+          (assoc-in [:state :focus] id)
+          (send id {:type :focus})
+          (dirty old id)))))
+
+(defn printable [ev]
+  (let [m (or (:mods ev) #{})
+        c (beer.input/key->char ev)]
+    (when (and c (not (contains? m :ctrl)) (not (contains? m :alt))
+               (>= (char-code (nth c 0)) 32))
+      c)))
+
+(defn raw [ctx ev]
+  (let [st (:state ctx) t (:type ev)
+        focus (or (:focus st) (:root st))]
+    (cond
+      (= t :pointer)
+      (let [id (hit st (:x ev) (:y ev))]
+        (-> ctx (set-hover id) (send id {:type :move :x (:x ev) :y (:y ev)})))
+
+      (and (= t :button) (:down? ev))
+      (let [id (hit st (:x ev) (:y ev))
+            ctx (set-hover ctx id)
+            ctx (if (= (:button ev) :left) (dirty (assoc-in ctx [:state :press] id) id) ctx)
+            ctx (if (focusable? st id) (set-focus ctx id) ctx)]
+        (send ctx id {:type :mouse-down :button (:button ev) :x (:x ev) :y (:y ev)}))
+
+      (= t :button)
+      (let [p (if (= (:button ev) :left) (:press st) (hit st (:x ev) (:y ev)))
+            over (hit st (:x ev) (:y ev))
+            ctx (if (= (:button ev) :left) (dirty (assoc-in ctx [:state :press] nil) p) ctx)
+            ctx (send ctx p {:type :mouse-up :button (:button ev) :x (:x ev) :y (:y ev)})]
+        (if (and p (= p over) (= (:button ev) :left))
+          (send ctx p {:type :click :x (:x ev) :y (:y ev)})
+          ctx))
+
+      (and (= t :key) (:down? ev))
+      (let [ctx (send ctx focus (assoc ev :type :key-down))
+            ctx (if (and (not (:handled? ctx)) (= (:key ev) :tab))
+                  (set-focus ctx (next-focus (:state ctx) (:focus (:state ctx))
+                                             (if (contains? (or (:mods ev) #{}) :shift) -1 1)))
+                  ctx)
+            c (printable ev)]
+        (if (and c (not= (:key ev) :tab))
+          (send ctx (or (:focus (:state ctx)) (:root st)) {:type :char :char c :mods (:mods ev)})
+          ctx))
+
+      (= t :key)
+      (send ctx focus (assoc ev :type :key-up))
+
+      (= t :wheel)
+      (send ctx (hit st (:x ev) (:y ev)) ev)
+
+      :else ctx)))
+
+(defn bound-to [st path]
+  (filter (fn [id] (let [b (:bind (widget st id))]
+                     (and b (or (= b path)
+                                (= (vec (take (count path) b)) (vec path))
+                                (= (vec (take (count b) path)) (vec b))))))
+          (keys (:widgets st))))
+
+(defn builtin
+  "Apply the built-in messages [:ui/set path v] and [:ui/focus id]; the
+  rest are kept for the app."
+  [ctx]
+  (reduce (fn [ctx m]
+            (let [k (first m)]
+              (cond (= k :ui/set)
+                    (let [ctx (assoc-in ctx (into [:state :app] (second m)) (nth m 2))]
+                      (apply dirty ctx (bound-to (:state ctx) (second m))))
+                    (= k :ui/focus) (set-focus ctx (second m))
+                    :else (assoc ctx :msgs (conj (:msgs ctx) m)))))
+          (assoc ctx :msgs [])
+          (:msgs ctx)))
+
+(defn step
+  "Feed one canvas event (beer.wm/canvas! :events, in canvas coordinates)
+  to window state st. -> {:state st2 :msgs [event vectors for the app]
+  :dirty #{ids to repaint}}. Pointer events give :enter/:leave/:move,
+  :mouse-down/:mouse-up/:click; key events :key-down, :char, :key-up to
+  the focused widget; an unhandled Tab moves the focus."
+  [st ev]
+  (let [ctx (builtin (raw {:state st :msgs [] :dirty #{} :handled? false} ev))]
+    {:state (:state ctx)
+     :msgs (vec (filter (fn [m] (not (nil? m))) (:msgs ctx)))
+     :dirty (:dirty ctx)}))
+
+;; ── painting ──────────────────────────────────────────────────────────────
+
+(defn text!
+  "Draw string s at (x,y) on surface surf, at most n characters."
+  [surf f x y s color n]
+  (let [k (min n (count s)) adv (:width f)]
+    (loop [i 0 x x]
+      (when (< i k)
+        (beer.font/draw-glyph-on! surf f x y (beer.font/glyph f (char-code (nth s i))) color nil 1)
+        (recur (inc i) (+ x adv))))))
+
+(defn frame! [surf [x y w h] color]
+  (beer.gfx/fill-rect-on! surf x y w 1 color)
+  (beer.gfx/fill-rect-on! surf x (+ y h -1) w 1 color)
+  (beer.gfx/fill-rect-on! surf x y 1 h color)
+  (beer.gfx/fill-rect-on! surf (+ x w -1) y 1 h color))
+
+(defn painter [w theme]
+  (or (:paint w) (get-in theme [:paint (:kind w)]) (:paint (kind w))))
+
+(defn paint-tree! [surf st id theme]
+  (let [w (widget st id) r (get-in st [:layout id]) p (painter w theme)]
+    (when (and r p)
+      (p surf (assoc w :text (value st w)) r (visual st id) theme))
+    (doseq [c (:children w)] (paint-tree! surf st c theme))))
+
+(defn paint!
+  "Paint widgets ids (default: all) and what they contain on surface
+  surf, with the theme's painters, then a kind's own."
+  ([surf st] (paint! surf st [(:root st)] (beer.ui.theme/theme)))
+  ([surf st ids] (paint! surf st ids (beer.ui.theme/theme)))
+  ([surf st ids theme]
+   (doseq [id ids] (paint-tree! surf st id theme))
+   nil))
+
+;; ── the built-in kinds ───────────────────────────────────────────────────
+
+(defn col [theme k] (get-in theme [:colors k]))
+
+(defn text-size [w theme extra]
+  (let [f (font theme) pad (padding w theme)]
+    [(+ (* 2 pad) extra (* (:width f) (count (get w :text (get w :label ""))))) (+ (* 2 pad) extra (:height f))]))
+
+(defn centered-text! [surf w [x y rw rh] s color theme]
+  (let [f (font theme)
+        n (quot (max 0 (- rw 2)) (:width f))
+        tw (* (:width f) (min n (count s)))]
+    (text! surf f (+ x (quot (- rw tw) 2)) (+ y (quot (- rh (:height f)) 2)) s color n)))
+
+(defn paint-container [surf w [x y rw rh] vis theme]
+  (beer.gfx/fill-rect-on! surf x y rw rh (or (:bg w) (col theme (if (= (:kind w) :panel) :panel-bg :bg))))
+  (when (= (:kind w) :panel) (frame! surf [x y rw rh] (col theme :line))))
+
+(def container {:paint paint-container})
+
+(def label
+  {:size (fn [w theme] (text-size w theme 0))
+   :paint (fn [surf w [x y rw rh] vis theme]
+            (let [f (font theme) pad (padding w theme)]
+              (when (not= false (:fill? w))
+                (beer.gfx/fill-rect-on! surf x y rw rh (or (:bg w) (col theme :bg))))
+              (text! surf f (+ x pad) (+ y (quot (- rh (:height f)) 2)) (:text w)
+                     (if (contains? vis :disabled) (col theme :disabled) (or (:fg w) (col theme :fg)))
+                     (quot (max 0 (- rw pad)) (:width f)))))})
+
+(defn activate [w] [w (if (:on-click w) [(:on-click w)] [])])
+
+(def button
+  {:focusable? true
+   :size (fn [w theme] (text-size (assoc w :text (get w :label "")) theme 2))
+   :on-event
+   (fn [w ev app]
+     (let [t (:type ev)]
+       (cond (:disabled? w) [w (if (= t :click) [] nil)]
+             (= t :click) (activate w)
+             (and (= t :key-down) (or (= (:key ev) :enter) (= (:key ev) :space))) (activate w)
+             :else [w nil])))
+   :paint
+   (fn [surf w r vis theme]
+     (let [[x y rw rh] r]
+       (beer.gfx/fill-rect-on! surf x y rw rh
+                               (col theme (cond (contains? vis :pressed) :button-pressed
+                                              (contains? vis :hover) :button-hover
+                                              :else :button-bg)))
+       (frame! surf r (col theme (if (contains? vis :focused) :accent :line)))
+       (centered-text! surf w r (get w :label "")
+                       (if (contains? vis :disabled) (col theme :disabled) (col theme :button-fg)) theme)))})
+
+;; Text field: one line. Its value is :text, or the :bind path in :app
+;; (then edits send [:ui/set path text]); :on-change gets the new text
+;; conj'ed, :on-submit (Enter) the text. :cursor is a character index.
+
+(defn text-scroll
+  "First visible character, so that cursor stays in view."
+  [cursor visible]
+  (max 0 (- cursor (max 0 (dec visible)))))
+
+(defn visible-chars [rw theme w]
+  (quot (max 0 (- rw (* 2 (padding w theme)) 2)) (:width (font theme))))
+
+(defn text-edit [w s s2 c2]
+  (let [w2 (assoc w :cursor c2)
+        w2 (if (:bind w) w2 (assoc w2 :text s2))]
+    [w2 (vec (concat (if (:bind w) [[:ui/set (:bind w) s2]] [])
+                     (if (:on-change w) [(conj (:on-change w) s2)] [])))]))
+
+(def text-field
+  {:focusable? true
+   :size (fn [w theme]
+           (let [f (font theme) pad (padding w theme)]
+             [(+ (* 2 pad) 2 (* (:width f) (get w :cols 16))) (+ (* 2 pad) 2 (:height f))]))
+   :on-event
+   (fn [w ev app]
+     (let [s (if (:bind w) (or (get-in app (:bind w)) "") (get w :text ""))
+           n (count s)
+           c (min n (get w :cursor n))
+           move (fn [c2] [(assoc w :cursor c2) []])
+           t (:type ev) k (:key ev)]
+       (cond (:disabled? w) [w nil]
+             (= t :char) (text-edit w s (str (subs s 0 c) (:char ev) (subs s c)) (inc c))
+             (= t :mouse-down)
+             (let [theme (beer.ui.theme/theme) f (font theme)
+                   [_ _ rw _] (:rect ev)
+                   sc (text-scroll c (visible-chars rw theme w))
+                   i (+ sc (quot (+ (- (:rx ev) (padding w theme) 1) (quot (:width f) 2)) (:width f)))]
+               (move (max 0 (min n i))))
+             (not= t :key-down) [w nil]
+             (= k :left) (move (max 0 (dec c)))
+             (= k :right) (move (min n (inc c)))
+             (= k :home) (move 0)
+             (= k :end) (move n)
+             (= k :backspace) (if (> c 0) (text-edit w s (str (subs s 0 (dec c)) (subs s c)) (dec c)) [w []])
+             (= k :delete) (if (< c n) (text-edit w s (str (subs s 0 c) (subs s (inc c))) c) [w []])
+             (and (= k :enter) (:on-submit w)) [w [(conj (:on-submit w) s)]]
+             :else [w nil])))
+   :paint
+   (fn [surf w r vis theme]
+     (let [[x y rw rh] r
+           f (font theme) pad (padding w theme)
+           s (:text w) n (count s)
+           c (min n (get w :cursor n))
+           vis-n (visible-chars rw theme w)
+           sc (text-scroll c vis-n)
+           ty (+ y (quot (- rh (:height f)) 2))]
+       (beer.gfx/fill-rect-on! surf x y rw rh (col theme :field-bg))
+       (frame! surf r (col theme (if (contains? vis :focused) :accent :line)))
+       (text! surf f (+ x pad 1) ty (subs s sc (min n (+ sc vis-n)))
+              (if (contains? vis :disabled) (col theme :disabled) (col theme :field-fg)) vis-n)
+       (when (contains? vis :focused)
+         (beer.gfx/fill-rect-on! surf (+ x pad 1 (* (:width f) (- c sc))) ty 1 (:height f)
+                                 (col theme :cursor)))))})
+
+(reg-kind! :window container)
+(reg-kind! :column container)
+(reg-kind! :row container)
+(reg-kind! :panel container)
+(reg-kind! :label label)
+(reg-kind! :button button)
+(reg-kind! :text text-field)

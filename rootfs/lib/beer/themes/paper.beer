@@ -8,5 +8,18 @@
              :frame          0x404040
              :frame-active   0x3A6EA5
              :frame-inactive 0xA8A8A8
-             :title-fg       0xFFFFFF}
-   :metrics {:border 2 :title-h 14}})
+             :title-fg       0xFFFFFF
+             :bg             0xECE9E0
+             :fg             0x202020
+             :line           0x808080
+             :accent         0x3A6EA5
+             :disabled       0xA0A0A0
+             :panel-bg       0xE0DCD0
+             :button-bg      0xF8F8F4
+             :button-hover   0xFFFFFF
+             :button-pressed 0xC8C4B8
+             :button-fg      0x202020
+             :field-bg       0xFFFFFF
+             :field-fg       0x000000
+             :cursor         0x3A6EA5}
+   :metrics {:border 2 :title-h 14 :padding 5 :spacing 6}})

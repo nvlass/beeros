@@ -16,12 +16,27 @@
 
 (def default
   {:name    "default"
-   :colors  {:desktop        0x2E3440
+   :font    nil                ; a PSF file (beer.font/load-psf); nil: the built-in 8x8
+   :colors  {:desktop        0x2E3440    ; the WM
              :frame          0x000000
              :frame-active   0xE5C07B
              :frame-inactive 0x9097A0
-             :title-fg       0x000000}
-   :metrics {:border 1 :title-h 12}
+             :title-fg       0x000000
+             :bg             0x3B4252    ; widgets (beer.ui.core)
+             :fg             0xE5E9F0
+             :line           0x1C2028    ; outlines
+             :accent         0xE5C07B    ; the focused widget's outline
+             :disabled       0x7A8290
+             :panel-bg       0x434C5E
+             :button-bg      0x5E6A80
+             :button-hover   0x6E7A92
+             :button-pressed 0x2E3440
+             :button-fg      0xFFFFFF
+             :field-bg       0x1C2028
+             :field-fg       0xE5E9F0
+             :cursor         0xE5C07B}
+   :metrics {:border 1 :title-h 12
+             :padding 4 :spacing 4}
    :paint   {}})
 
 (defonce current (atom default))

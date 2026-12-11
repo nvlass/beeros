@@ -82,7 +82,8 @@ beeros/
 ├── rootfs/            ← root filesystem contents (etc/init.beer, etc/beeros.edn, lib/, bin/)
 │   └── lib/beer/      ← term.beer (beer.term: VT100 emulator + REPL), font.beer (PSF fonts),
 │                         wm.beer (beer.wm: front over the running WM), wm/classic.beer (the WM),
-│                         ui/theme.beer (beer.ui.theme), themes/ (classic, paper),
+│                         ui/theme.beer (beer.ui.theme), ui/core.beer (beer.ui.core: widgets,
+│                         layout, events, painting; docs/ui.md), themes/ (classic, paper),
 │                         help.beer (beer.help: docs browser),
 │                         image.beer (beer.image: BMP), srv.beer (beer.srv: /srv named channels)
 ├── packages/<name>/   ← packages (beer.edn, src/, assets/) → /pkg/<name>.tar:

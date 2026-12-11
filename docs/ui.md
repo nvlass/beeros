@@ -1,6 +1,6 @@
 # UI: themes, widget libraries, swappable WMs
 
-Design; step 1 of "Order of work" is built (2026-12-11). It builds on what
+Design; steps 1 and 2 of "Order of work" are built (2026-12-11). It builds on what
 exists: `beer.gfx` surfaces, `beer.input` events, `beer.font`, and the
 WM contract and canvases in docs/console.md.
 
@@ -103,6 +103,24 @@ Everything here is pure functions over plain data, shared by A and B:
 - **Text editing.** A single-line model (text, cursor, selection) for
   text fields, kept close to `beermacs.buffer` so a multi-line text
   area can be that buffer later.
+
+### Built (step 2)
+
+`beer.ui.core` (`/lib/beer/ui/core.beer`):
+
+| call | does |
+|---|---|
+| `(state tree app)` | the window state from a hiccup-like tree; missing ids are `[:auto n]` |
+| `(layout st [x y w h])` | `:layout` for every widget: `:row`, `:column`, `:panel` (`:layout :row`), `:window`; `:grow`, `:padding`, `:spacing`, `:width`, `:height` |
+| `(hit st x y)`, `(next-focus st id d)`, `(visual st id)` | hit testing, Tab order, the painter's state set |
+| `(step st ev)` | one canvas event → `{:state :msgs :dirty}`: the widget events of the table below, bubbling, `:on-enter`-style hooks, Tab, and the built-in `[:ui/set path v]` / `[:ui/focus id]` |
+| `(paint! surf st ids)` | paints those widgets and what they contain |
+| `(reg-kind! k m)` | kinds `:label`, `:button`, `:text` (one-line field: `:bind` or `:text`, `:cursor`, `:on-change`, `:on-submit`) are registered this way |
+
+Measured under QEMU (virt-riscv, the demo window above with 8 widgets):
+`step` about 2 ms per event, a full `paint!` 6.5 ms, `show!` of a
+300x110 canvas at scale 2 about 2 ms. `show!` still copies the whole
+canvas; showing only the dirty rects is for later.
 
 ## Library A: the data model (`beer.ui`)
 

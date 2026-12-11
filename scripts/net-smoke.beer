@@ -1,8 +1,7 @@
 ;; Smoke test for beer.virtio-net on QEMU's user network (make run NET=1):
 ;; ARP for the slirp gateway 10.0.2.2, then ten ICMP echoes to it. Feed it
 ;; line by line through scripts/qemu-drive.py with the line editor off, as
-;; scripts/net-bench.beer (on virt-armv7 type it with "k <line>\r" lines:
-;; "r" bursts can hang it, TODO.md). Prints DEVS, MAC, ARP-RX, GW, PING, STATS.
+;; scripts/net-bench.beer. Prints DEVS, MAC, ARP-RX, GW, PING, STATS.
 (println "DEVS" (beer.net/devices))
 (def nic (beer.net/device "eth0"))
 (println "MAC" (beer.net/mac->string (:mac nic)))

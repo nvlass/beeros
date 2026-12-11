@@ -73,10 +73,14 @@ int uart_rx_irq_enable(void) {
     return 1;
 }
 
+/* Clear, then drain: a byte arriving after the last FIFO check raises the
+ * interrupt again. Cleared after the drain, that byte's interrupt was lost
+ * and, with QEMU's PL011 raising RX only as the FIFO reaches its trigger
+ * level, so was every later one: input stopped (TODO.md, burst hang). */
 void uart_rx_isr(void) {
+    ICR = IM_RX | IM_RT | IM_BE;
     while (!(FR & FR_RXFE)) {
         uint32_t d = DR;
         console_rx((uint8_t)d, (d & DR_BE) != 0);
     }
-    ICR = IM_RX | IM_RT | IM_BE;
 }

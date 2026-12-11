@@ -93,18 +93,6 @@ file system types are pluggable (`register-type!`). Next:
 - More Plan 9-ish files: `/srv` entries for actors (post a mailbox),
   `/dev/cons`-style windows, `/proc`-like task listing.
 
-### virt-armv7: burst serial input hangs the REPL
-
-`scripts/qemu-drive.py` "r" lines (a whole line written at once) hang
-virt-armv7 in most runs (5 of 6 at a5bcea7, without any network code):
-the echo stops partway through the line and nothing after it is
-handled, not even Enter; no fault is reported. Typed a character at a
-time ("k" lines, 20 ms apart) it works. Timing-dependent, so suspect
-the IRQ path (`hal/gic.c`, the IRQ entry's register saves, PL011 RX
-interrupt clearing) or the line editor's redraw racing the UART ring.
-virt-riscv doesn't do it. Seen also with "k" lines (2026-12-11): one run in
-four of a 6-line script with ~110-character lines, no device IRQ enabled.
-
 ### Terminal renderer: idle wakeups
 
 Input waits on interrupts (2026-12-11), but `beer.term`'s renderer checks

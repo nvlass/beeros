@@ -3,7 +3,8 @@
 ;; A frame interface (raw Ethernet) is a map:
 ;;   {:name "eth0" :mac [0x52 0x54 0 0x12 0x34 0x56] :mtu 1500
 ;;    :send-frame! (fn [buf off len] ...)    ; ByteBuffer -> wire, nil or throws
-;;    :recv-frame! (fn [buf off] ...)}       ; wire -> buf at off: length, or nil
+;;    :recv-frame! (fn [buf off] ...)        ; wire -> buf at off: length, or nil
+;;    :wait!       (fn [] ...)}              ; optional: park until a frame may be there
 ;;
 ;; Drivers only build these maps. On top: interface addresses, one receiver
 ;; task per interface, and handlers by EtherType (beer.arp, then IPv4).
@@ -162,7 +163,8 @@
 
 (defn receiver
   "Task body: take dev's frames, keep the ones sent to its MAC or to
-  broadcast, and hand them to their EtherType's handler."
+  broadcast, and hand them to their EtherType's handler. With none
+  waiting it parks in the interface's :wait!, or yields (polls)."
   [dev gen]
   (let [buf (beer.bytes/alloc frame-max)
         hi  (mac-hi (:mac dev))
@@ -171,14 +173,16 @@
     (loop []
       (when (= @generation gen)
         (let [n ((:recv-frame! dev) buf 0)]
-          (when n
-            (count! nm :frames)
-            (let [h (beer.bytes/u16be buf 0)
-                  l (beer.bytes/u32be buf 2)]
-              (if (or (and (= h hi) (= l lo)) (and (= h 0xFFFF) (= l 0xFFFFFFFF)))
-                (dispatch! dev buf n)
-                (count! nm :not-ours)))))
-        (yield)
+          (if n
+            (do
+              (count! nm :frames)
+              (let [h (beer.bytes/u16be buf 0)
+                    l (beer.bytes/u32be buf 2)]
+                (if (or (and (= h hi) (= l lo)) (and (= h 0xFFFF) (= l 0xFFFFFFFF)))
+                  (dispatch! dev buf n)
+                  (count! nm :not-ours)))
+              (yield))
+            (if (:wait! dev) ((:wait! dev)) (yield))))
         (recur)))))
 
 (defn start!

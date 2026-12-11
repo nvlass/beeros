@@ -164,6 +164,23 @@
     (beer.bytes/u16le! b (+ o 12) flags)
     (beer.bytes/u16le! b (+ o 14) next)))
 
+(defn used?
+  "Has the device completed a chain that take-used! hasn't taken yet?
+  Doesn't take it."
+  [q]
+  (not= (q-u16 q (+ (:used q) 2)) @(:used-seen q)))
+
+(defn ack!
+  "Acknowledge the device's interrupt (InterruptACK), so its line drops."
+  [base]
+  (wr! base r-int-ack (rd base r-int-status)))
+
+(defn quiet!
+  "Ask the device not to interrupt when it completes q's chains (the avail
+  ring's NO_INTERRUPT flag); their completions are then polled."
+  [q]
+  (q-u16! q (:avail q) 1))
+
 (defn publish!
   "Offer the descriptor chains starting at heads to the device and notify it."
   [q heads]

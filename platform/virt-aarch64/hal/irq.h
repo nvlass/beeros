@@ -5,6 +5,8 @@
 #ifndef IRQ_H
 #define IRQ_H
 
+#define IRQ_CONTROLLER 0   /* beer.mem/irqs? false: drivers poll */
+
 static inline void irq_enable(int irq, int priority) { (void)irq; (void)priority; }
 static inline void irq_mask(int irq) { (void)irq; }
 static inline void irq_unmask(int irq) { (void)irq; }

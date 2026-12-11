@@ -5,6 +5,8 @@
 ;; frame. Receive slots stay posted; recv-frame! copies one frame out and
 ;; re-posts its slot. send-frame! copies into a free transmit slot. No
 ;; offloads (checksum, GSO, merged buffers): frames go through unchanged.
+;; The receiver sleeps on the device's interrupt (wait!); transmit
+;; completions don't interrupt, take-slot! polls for them.
 ;; Builds the frame-interface map of beer.net (docs/network.md).
 
 (ns beer.virtio-net)
@@ -37,6 +39,7 @@
         rx (beer.virtio/setup-queue! base 0 rx-qsize (* rx-qsize slot-size))
         tx (beer.virtio/setup-queue! base 1 tx-qsize (* tx-qsize slot-size))]
     (beer.bytes/fill! (:ring tx) (slot-off tx 0) (* tx-qsize slot-size) 0)  ; headers stay zero
+    (beer.virtio/quiet! tx)
     (beer.virtio/driver-ok! base)
     (doseq [i (range rx-qsize)]
       (beer.virtio/set-desc! rx i (beer.virtio/extra-addr rx (* i slot-size)) slot-size
@@ -105,6 +108,16 @@
     (stat! d :tx len :tx-bytes)
     nil))
 
+(defn wait!
+  "Park until a frame may have arrived: acknowledge the device's interrupt
+  (one line for both queues, so a finished transmit doesn't hold it up),
+  let it through again, and wait for it unless a frame is already there."
+  [d]
+  (beer.virtio/ack! (:base d))
+  (beer.mem/irq-done! (:irq d))
+  (when (not (beer.virtio/used? (:rx d)))
+    (beer.mem/irq-wait! (:irq d))))
+
 ;; ── frame-interface maps ──────────────────────────────────────────────────
 
 (defn device-map [id d]
@@ -114,6 +127,7 @@
    :mtu         1500
    :send-frame! (fn [buf off len] (send! d buf off len))
    :recv-frame! (fn [buf off] (recv! d buf off))
+   :wait!       (when beer.mem/irqs? (fn [] (wait! d)))
    :stats       (fn [] @(:stats d))
    :state       d})
 
@@ -123,7 +137,9 @@
   []
   (let [bases (vec (beer.virtio/probe device-net))]
     (doseq [i (range (count bases))]
-      (beer.net/register-device! (device-map i (init (nth bases i)))))
+      (let [d (init (nth bases i))]
+        (when beer.mem/irqs? (beer.mem/irq-enable! (:irq d) 1))
+        (beer.net/register-device! (device-map i d))))
     (beer.net/devices)))
 
 (when (not (beer.reload/reloading?)) (attach!))

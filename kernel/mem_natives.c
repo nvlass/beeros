@@ -49,6 +49,10 @@
 #include "mem_beer_blob.h"
 
 /* ── IRQ dispatch table ─────────────────────────────────────────────────── */
+#ifndef IRQ_CONTROLLER
+#define IRQ_CONTROLLER 1                 /* hal/irq.h: 0 if irq_enable is a stub */
+#endif
+
 #define MAX_IRQS MEM_MAX_IRQS            /* GIC: virtio-mmio SPIs reach ID 79 */
 static Value          irq_handlers[MAX_IRQS];
 /* Set by the trap handler. A byte each, so clearing one is a plain store
@@ -329,6 +333,7 @@ void mem_register_natives(void) {
     def_value(ns, "virtio-mmio-stride", make_fixnum((int64_t)VIRTIO_MMIO_STRIDE));
     def_value(ns, "virtio-mmio-slots",  make_fixnum(VIRTIO_MMIO_SLOTS));
     def_value(ns, "virtio-mmio-irq0",   make_fixnum(VIRTIO_MMIO_IRQ0));
+    def_value(ns, "irqs?",              IRQ_CONTROLLER ? VALUE_TRUE : VALUE_FALSE);
 }
 
 /* ── load embedded lib/mem.beer ─────────────────────────────────────────── */

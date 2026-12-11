@@ -302,7 +302,7 @@ for macOS, hence TCP.
 Design, measurements and plan: `docs/network.md`. `beer.net` keeps
 frame interfaces (`{:name "eth0" :mac [...] :mtu 1500 :send-frame!
 :recv-frame!}`, ByteBuffers, copied in and out); `lib/virtio_net.beer`
-registers each virtio-net device at boot, polled, no offloads. `make run
+registers each virtio-net device at boot, no offloads; its receiver sleeps on the device IRQ (`:wait!` in the interface map). `make run
 NET=1` attaches one on QEMU's user network (gateway 10.0.2.2).
 `beer.net` also keeps addresses (`configure!`, from `:net` in
 `/etc/beeros.edn` at boot), one receiver task per interface (`start!`)

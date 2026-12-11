@@ -58,8 +58,12 @@ socket-interface shape as ESP-AT; needs an SPI driver on the board.
 ```clojure
 {:name "eth0" :mac [0x52 0x54 0 0x12 0x34 0x56] :mtu 1500
  :send-frame! (fn [buf off len])
- :recv-frame! (fn [buf off] len-or-nil)}  ; nil = no frame waiting
+ :recv-frame! (fn [buf off] len-or-nil)   ; nil = no frame waiting
+ :wait!       (fn [])}                    ; optional: park until a frame may be there
 ```
+
+`beer.net`'s receiver task calls `:wait!` when `recv-frame!` returns nil,
+or yields (polls) for an interface without one.
 
 Backends: virtio-net under QEMU (same virtqueue code as virtio-blk and
 virtio-input), ESP32 running ESP-Hosted over SPI/SDIO (the ESP32 becomes a
@@ -90,8 +94,15 @@ network: guest 10.0.2.15, gateway 10.0.2.2, DNS 10.0.2.3.
   re-posts the slot; `send-frame!` takes a free transmit slot (reclaiming
   finished ones first, yielding if none), copies in and notifies.
   `:stats` counts frames and bytes.
-- Polled, no interrupts: the stack's receive task calls `recv-frame!`.
-  The device's interrupt is there (`irq-wait!`) when latency matters.
+- Receiving sleeps on the device's interrupt (`:irq`, enabled at
+  `attach!`): `wait!` acknowledges the device (`InterruptACK`; one line
+  for both queues), `irq-done!`, then `irq-wait!` unless a frame is
+  already in the used ring. Transmit completions don't interrupt (the
+  avail ring's NO_INTERRUPT flag, `beer.virtio/quiet!`); `take-slot!`
+  polls for them. On a board without interrupts (`beer.mem/irqs?`
+  false: virt-aarch64) there's no `:wait!` and the receiver polls.
+  Idle with the network up, QEMU went from ~95% host CPU (polling) to
+  0-3%; TCP throughput is within run-to-run noise (2026-12-11).
 
 `scripts/net-smoke.beer` ARPs for 10.0.2.2 and sends ten ICMP echoes:
 ~430 µs round trip on both boards (mostly slirp's own time).

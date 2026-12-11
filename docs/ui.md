@@ -1,6 +1,6 @@
 # UI: themes, widget libraries, swappable WMs
 
-Design; steps 1 to 3 of "Order of work" are built (2026-12-11). It builds on what
+Design; steps 1 to 4 of "Order of work" are built (2026-12-12). It builds on what
 exists: `beer.gfx` surfaces, `beer.input` events, `beer.font`, and the
 WM contract and canvases in docs/console.md.
 
@@ -337,6 +337,46 @@ don't fit get no rect (not painted, not hit).
 Demo: the `files` package (`(beer.pkg/run "files")`, or `start`), a
 file browser: `..`, a path field (Enter goes there), a page of entries,
 Prev/Next.
+
+### Built (step 4)
+
+More kinds in `beer.ui.core`:
+
+| kind | value | input | sends |
+|---|---|---|---|
+| `:checkbox` | `:checked?` or `:bind` | click, Space | `[:ui/set path v]`, `:on-change` + v |
+| `:list` | `:items` (strings, or maps shown by `:label`); selected index `:sel` or `:bind` | click selects, click on the selected item or Enter activates; Up/Down/PgUp/PgDn/Home/End, wheel, scroll bar (click above/below the thumb) | `[:ui/set path i]`, `:on-select` / `:on-activate` + item |
+| `:menu-bar`, `:menu` | `:items [{:label :event}]` (no `:event`: disabled) | click, Enter, Space, Down open a popup | the chosen item's `:event` |
+
+**Popups** are part of the window state (`:popup {:owner :items :sel
+:rect}`), opened by the built-in `[:ui/popup owner items]` (below the
+owner, above it when there's no room), painted last, and while open they
+take all input: the pointer picks, a click chooses, a click outside or
+Escape closes. Closing repaints the whole window. A theme can replace
+their painter (`:paint :popup`).
+
+A list keeps its scroll position as widget state; to start a list at the
+top again, give it a new id (`[:list path]` in `files`), like a React
+key. When the focused widget disappears in a rebuild, the focus goes to
+the widget now in its place (same parent and position) if it can take
+it, so the keyboard stays on the new list.
+
+**Dialogs** (`beer.ui`): `(dialog! {:title :text :buttons [[label value]
+...] :on-choose f})` opens a small window in the middle of the screen,
+focus on the first button; `f` gets the value (nil if closed) in the
+dialog's task. `(ask opts)` waits for it instead: from a REPL or another
+task, never from a window's own handler. `window!` gained `:focus` and
+`:center`.
+
+**A painter theme:** `beer.themes.bevel` replaces the painters of
+buttons, menus, panels, fields, lists and the WM frame (raised and
+sunken edges), reusing the default painters where it only adds an edge.
+`files` has View → Classic / Paper / Bevel.
+
+Not done: a general `:scroll` container (a viewport over any widgets).
+Without clipping in `beer.gfx`, it would paint each child into an
+off-screen surface and blit the visible part; the list covers the common
+case.
 
 ### One click, end to end
 

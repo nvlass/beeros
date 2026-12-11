@@ -69,6 +69,18 @@
 (defn rect-of [win st]
   [0 0 (:w (:canvas win)) (:h (:canvas win))])
 
+(defn focus-in-place
+  "When the focused widget is gone from st2: the widget now at its place
+  (same parent, same position) if it can take the focus. So a list given
+  a new id keeps the keyboard."
+  [st st2]
+  (let [f (:focus st) old (core/widget st f)]
+    (when old
+      (let [sibs (:children (core/widget st (:parent old)))
+            i (loop [i 0] (cond (>= i (count sibs)) nil (= (nth sibs i) f) i :else (recur (inc i))))
+            now (when i (get (:children (core/widget st2 (:parent old))) i))]
+        (when (and now (core/focusable? st2 now)) now)))))
+
 (defn rebuild
   "st with the widgets of tree: a widget that was there before (same id,
   same kind) keeps its own state (cursor, ...), the tree's options win."
@@ -84,8 +96,8 @@
                    {} (:widgets fresh))
         keep-id (fn [id] (when (contains? ws id) id))
         st2 (assoc st :root (:root fresh) :widgets ws :tree tree
-                   :focus (keep-id (:focus st)) :hover (keep-id (:hover st))
-                   :press (keep-id (:press st)))]
+                   :hover (keep-id (:hover st)) :press (keep-id (:press st)))
+        st2 (assoc st2 :focus (or (keep-id (:focus st)) (focus-in-place st st2)))]
     (core/layout st2 (rect-of win st2))))
 
 (defn redraw-view
@@ -161,7 +173,8 @@
       :else
       (let [r (core/step st ev)
             st (reduce (fn [st m] (run-event win st m)) (:state r) (:msgs r))
-            pending (assoc pending :dirty (into (:dirty pending) (:dirty r)))]
+            pending (assoc pending :dirty (into (:dirty pending) (:dirty r))
+                           :full? (or (:full? pending) (:full? r)))]
         ;; :ui/set inside step already changed :app: compare with app0
         (after-app win st app0 pending)))))
 
@@ -205,19 +218,25 @@
   of the app state returning one (drawn again after every change; read
   subscriptions in it with sub). Options: :app (initial state), :events
   {k handler} (before reg-event's), :on-close (an event vector; default:
-  close), :title :x :y :scale :fullscreen, :w :h (default: the view's
-  preferred size). Returns the window; its task owns the state."
+  close), :focus (a widget id), :title :x :y :scale :fullscreen, :center
+  true (middle of the screen), :w :h (default: the view's preferred
+  size). Returns the window; its task owns the state."
   ([view] (window! view {}))
   ([view opts]
    (let [app (get opts :app {})
          tree (tree-of view app)
          st0 (mark-opts (core/state tree app))
          [pw ph] (core/pref st0 (:root st0) (beer.ui.theme/theme))
-         c (beer.wm/canvas! (merge {:w (get opts :w pw) :h (get opts :h ph) :scale 2}
+         cw (get opts :w pw) ch (get opts :h ph) sc (get opts :scale 2)
+         at (if (:center opts)
+              {:x (max 0 (quot (- (beer.gfx/width) (* sc cw)) 2))
+               :y (max 0 (quot (- (beer.gfx/height) (* sc ch)) 2))}
+              {})
+         c (beer.wm/canvas! (merge {:w cw :h ch :scale sc} at
                                    (select-keys opts [:title :x :y :scale :fullscreen])))
          win {:id (:id c) :canvas c :view view :events (:events opts)
               :on-close (:on-close opts) :state (atom nil) :watches (atom {})}
-         st (core/layout (assoc st0 :tree tree) [0 0 (:w c) (:h c)])]
+         st (core/layout (assoc st0 :tree tree :focus (:focus opts)) [0 0 (:w c) (:h c)])]
      (reset! (:state win) st)
      (core/paint! (:surface c) st)
      (beer.wm/show! c)
@@ -245,3 +264,39 @@
   [w k f]
   (swap! (:watches w) update k (fn [fs] (conj (or fs []) f)))
   nil)
+
+;; ── dialogs ──────────────────────────────────────────────────────────────
+
+(defn dialog!
+  "A small window in the middle of the screen: :text (lines split at
+  newlines) and :buttons [[label value] ...] (default [[\"OK\" :ok]]);
+  (on-choose value) runs when one is pressed (nil when the window is
+  closed), in the dialog's task, then it closes. :title. To tell a window,
+  dispatch! to it from on-choose."
+  [opts]
+  (let [me (atom nil)
+        f (or (:on-choose opts) (fn [v] nil))
+        lines (beer.string/split (get opts :text "") "\n")
+        buttons (get opts :buttons [["OK" :ok]])
+        view [:column {:id :dialog}
+              (vec (map (fn [[i l]] [:label {:id [:line i] :text l}]) (core/indexed lines)))
+              [:row {:id :buttons}
+               [:label {:id :gap :grow 1}]
+               (vec (map (fn [[i [l v]]] [:button {:id [:button i] :label l :on-click [:choose v]}])
+                         (core/indexed buttons)))]]
+        w (window! view {:title (get opts :title "") :center true :focus [:button 0]
+                         :on-close [:choose nil]
+                         :events {:choose (fn [app [_ v]]
+                                            (try (f v) (catch e (warn "dialog: " (err-text e))))
+                                            (close! @me)
+                                            app)}})]
+    (reset! me w)
+    w))
+
+(defn ask
+  "Show a dialog (opts as dialog!) and wait for the chosen value (nil if
+  closed). Blocks the calling task: not from a window's own handlers."
+  [opts]
+  (let [ch (chan 1)]
+    (dialog! (assoc opts :on-choose (fn [v] (offer! ch [v]))))
+    (first (<! ch))))

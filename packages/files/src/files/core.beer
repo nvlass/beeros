@@ -1,12 +1,12 @@
 ;; files — a file browser on beer.ui (docs/ui.md, library A's demo)
 ;;
-;; Click a directory to open it, ".." to go up, a file to see its size
-;; and first line; type a path and Enter to go there. Prev/Next page.
+;; A list of the directory: click to select, click again (or Enter) to
+;; open a directory or see a file's size and first line in a dialog. ".."
+;; goes up; type a path and Enter to go there. Menus: File (Up, Close),
+;; View (themes). "Directories first" sorts.
 
 (ns files.core
   (:require [beer.ui :as ui]))
-
-(def page-size 10)
 
 (defn join [dir name] (if (= dir "/") (str "/" name) (str dir "/" name)))
 
@@ -17,70 +17,74 @@
 (defn dir? [path] (= :dir (:type (beer.fs/stat path))))
 
 (defn listing
-  "Entries of dir: [{:name :dir?}], directories first."
+  "Entries of dir: [{:name :dir? :label}]."
   [dir]
-  (let [es (map (fn [n] {:name n :dir? (try (dir? (join dir n)) (catch e false))})
-                (beer.fs/ls dir))]
-    (vec (concat (sort-by :name (filter :dir? es))
-                 (sort-by :name (filter (fn [e] (not (:dir? e))) es))))))
+  (vec (map (fn [n]
+              (let [d? (try (dir? (join dir n)) (catch e false))]
+                {:name n :dir? d? :label (if d? (str n "/") n)}))
+            (beer.fs/ls dir))))
+
+(defn sorted [app]
+  (let [es (sort-by :name (:entries app))]
+    (if (:dirs-first? app)
+      (vec (concat (filter :dir? es) (filter (fn [e] (not (:dir? e))) es)))
+      (vec es))))
 
 (defn go [app path]
   (try
-    (assoc app :path path :input path :entries (listing path) :page 0
-           :status (str (count (beer.fs/ls path)) " entries"))
+    (let [es (listing path)]
+      (assoc app :path path :input path :entries es :sel 0
+             :status (str (count es) " entries")))
     (catch e (assoc app :status (str path ": " (if (map? e) (:message e) (pr-str e)))))))
 
 (defn first-line [s]
   (let [ls (beer.string/split s "\n")] (if (empty? ls) "" (first ls))))
 
-(defn show-file [app path]
-  (let [st (beer.fs/stat path)]
-    (assoc app :status
-           (str (:size st) " bytes: "
-                (try (first-line (beer.fs/slurp path)) (catch e "(not text)"))))))
-
-(defn pages [app] (max 1 (quot (+ (count (:entries app)) page-size -1) page-size)))
+(defn file-info [path]
+  (let [st (beer.fs/stat path)
+        line (try (first-line (beer.fs/slurp path)) (catch e "(not text)"))]
+    (str path "\n" (:size st) " bytes\n"
+         (if (> (count line) 40) (str (subs line 0 40) "...") line))))
 
 (def events
-  {:open (fn [app [_ e]]
-           (let [p (join (:path app) (:name e))]
-             (if (:dir? e) (go app p) (show-file app p))))
-   :up   (fn [app _] (go app (parent (:path app))))
-   :go   (fn [app [_ path]] (go app path))
-   :page (fn [app [_ d]] (assoc app :page (max 0 (min (dec (pages app)) (+ (:page app) d)))))
-   :quit (fn [app _] app)})
+  {:open  (fn [app [_ e]]
+            (let [p (join (:path app) (:name e))]
+              (if (:dir? e)
+                (go app p)
+                (do (ui/dialog! {:title (:name e) :text (file-info p)}) app))))
+   :up    (fn [app _] (go app (parent (:path app))))
+   :go    (fn [app [_ path]] (go app path))
+   :theme (fn [app [_ t]] (beer.ui.theme/use! t) app)})
 
-(defn entry-buttons [app]
-  (let [es (vec (take page-size (drop (* page-size (:page app)) (:entries app))))]
-    (loop [i 0 acc []]
-      (if (= i page-size)
-        acc
-        (let [e (get es i)]
-          (recur (inc i)
-                 (conj acc
-                       (if e
-                         [:button {:id [:entry i] :align :left
-                                   :label (str (:name e) (if (:dir? e) "/" ""))
-                                   :on-click [:open e]}]
-                         [:label {:id [:entry i] :text ""}]))))))))
+(def file-menu
+  [{:label "Up" :event [:up]}
+   {:label "Home" :event [:go "/"]}
+   {:label "Close" :event [:ui/close]}])
+
+(def view-menu
+  [{:label "Classic" :event [:theme 'beer.themes.classic]}
+   {:label "Paper" :event [:theme 'beer.themes.paper]}
+   {:label "Bevel" :event [:theme 'beer.themes.bevel]}])
 
 (defn view [app]
-  [:window {:id :w}
-   [:row {:id :top :padding 0}
-    [:button {:id :up :label ".." :on-click [:up]}]
-    [:text {:id :path :bind [:input] :grow 1 :cols 24 :on-submit [:go]}]]
-   [:column {:id :list :padding 0 :spacing 2 :grow 1}
-    (entry-buttons app)]
-   [:row {:id :bottom :padding 0}
-    [:button {:id :prev :label "<" :on-click [:page -1] :disabled? (= 0 (:page app))}]
-    [:label {:id :info :grow 1
-             :text (str "page " (inc (:page app)) "/" (pages app))}]
-    [:button {:id :next :label ">" :on-click [:page 1]
-              :disabled? (>= (inc (:page app)) (pages app))}]]
-   [:label {:id :status :text (:status app)}]])
+  [:window {:id :w :padding 0 :spacing 0}
+   [:menu-bar {:id :menus}
+    [:menu {:id :file :label "File" :items file-menu}]
+    [:menu {:id :view :label "View" :items view-menu}]]
+   [:column {:id :body :grow 1}
+    [:row {:id :top :padding 0}
+     [:button {:id :up :label ".." :on-click [:up]}]
+     [:text {:id :path :bind [:input] :grow 1 :cols 24 :on-submit [:go]}]]
+    ;; a new id per directory: the list starts at the top
+    [:list {:id [:list (:path app)] :items (sorted app) :bind [:sel] :rows 10
+            :grow 1 :on-activate [:open]}]
+    [:checkbox {:id :dirs :label "Directories first" :bind [:dirs-first?]}]
+    [:label {:id :status :text (:status app)}]]])
 
 (defn -main
   "Open the browser at path (default /)."
   [& args]
-  (ui/window! view {:title "files" :app (go {} (or (first args) "/")) :events events})
+  (let [path (or (first args) "/")]
+    (ui/window! view {:title "files" :events events :focus [:list path]
+                      :app (go {:dirs-first? true} path)}))
   nil)

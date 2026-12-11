@@ -1,0 +1,121 @@
+;; beer.themes.bevel — grey, raised and sunken edges
+;;
+;; A theme that replaces painters, not just colours: buttons, menus, text
+;; fields, checkboxes, lists, panels and the WM frame are drawn with
+;; light/dark edges. Painters get (surf widget rect visual theme);
+;; beer.ui.core's text!/centered-text!/font do the lettering.
+
+(ns beer.themes.bevel
+  (:require [beer.ui.core :as core]))
+
+(def light  0xFFFFFF)
+(def shade  0x808080)
+(def dark   0x000000)
+(def face   0xC0C0C0)
+
+(defn raised! [s x y w h]
+  (beer.gfx/fill-rect-on! s x y w 1 light)
+  (beer.gfx/fill-rect-on! s x y 1 h light)
+  (beer.gfx/fill-rect-on! s x (+ y h -1) w 1 dark)
+  (beer.gfx/fill-rect-on! s (+ x w -1) y 1 h dark)
+  (beer.gfx/fill-rect-on! s (+ x 1) (+ y h -2) (- w 2) 1 shade)
+  (beer.gfx/fill-rect-on! s (+ x w -2) (+ y 1) 1 (- h 2) shade))
+
+(defn sunken! [s x y w h]
+  (beer.gfx/fill-rect-on! s x y w 1 shade)
+  (beer.gfx/fill-rect-on! s x y 1 h shade)
+  (beer.gfx/fill-rect-on! s x (+ y h -1) w 1 light)
+  (beer.gfx/fill-rect-on! s (+ x w -1) y 1 h light))
+
+(defn focus-ring! [s x y w h]
+  (core/frame! s [(+ x 3) (+ y 3) (- w 6) (- h 6)] shade))
+
+(defn button [s w r vis theme]
+  (let [[x y rw rh] r
+        down? (contains? vis :pressed)
+        off (if down? 1 0)]
+    (beer.gfx/fill-rect-on! s x y rw rh face)
+    (if down? (sunken! s x y rw rh) (raised! s x y rw rh))
+    (when (contains? vis :focused) (focus-ring! s x y rw rh))
+    (core/centered-text! s w [(+ x off) (+ y off) rw rh] (get w :label "")
+                         (if (contains? vis :disabled) shade dark) theme)))
+
+(defn menu [s w r vis theme]
+  (let [[x y rw rh] r
+        hi? (or (contains? vis :hover) (contains? vis :pressed) (contains? vis :focused))]
+    (beer.gfx/fill-rect-on! s x y rw rh face)
+    (when hi? (raised! s x y rw rh))
+    (core/centered-text! s w r (get w :label "") (if (contains? vis :disabled) shade dark) theme)))
+
+(defn field
+  "Text fields, lists, checkboxes: the default painter, then a sunken
+  edge over its outline."
+  [kind]
+  (fn [s w r vis theme]
+    ((:paint (get @core/kinds kind)) s w r vis theme)
+    (when (not= kind :checkbox)
+      (let [[x y rw rh] r] (sunken! s x y rw rh)))))
+
+(defn panel [s w [x y rw rh] vis theme]
+  (beer.gfx/fill-rect-on! s x y rw rh face)
+  (sunken! s x y rw rh)
+  (sunken! s (+ x 1) (+ y 1) (- rw 2) (- rh 2)))
+
+(defn frame
+  "The WM's window frame: (f window focused? theme), window {:surf :w :h
+  :title :border :tab-h}; the close box is the square at the right end
+  of the title bar (where beer.wm.classic looks for clicks)."
+  [w focused? theme]
+  (let [s (:surf w) ww (:w w) wh (:h w) b (:border w) th (:tab-h w)
+        f (core/font theme)
+        bar (if focused? 0x000080 shade)]
+    (beer.gfx/fill-rect-on! s 0 0 ww b face)
+    (beer.gfx/fill-rect-on! s 0 (- wh b) ww b face)
+    (beer.gfx/fill-rect-on! s 0 0 b wh face)
+    (beer.gfx/fill-rect-on! s (- ww b) 0 b wh face)
+    (raised! s 0 0 ww wh)
+    (beer.gfx/fill-rect-on! s b b (- ww (* 2 b)) th bar)
+    (core/text! s f (+ b 4) (+ b (quot (- th (:height f)) 2)) (:title w) light
+                (quot (- ww (* 2 b) th 8) (:width f)))
+    (let [bx (- ww b th) by b]
+      (beer.gfx/fill-rect-on! s (+ bx 2) (+ by 2) (- th 4) (- th 4) face)
+      (raised! s (+ bx 2) (+ by 2) (- th 4) (- th 4))
+      (loop [i 0]
+        (when (< i (- th 10))
+          (beer.gfx/fill-rect-on! s (+ bx 5 i) (+ by 5 i) 1 1 dark)
+          (beer.gfx/fill-rect-on! s (- (+ bx th) 6 i) (+ by 5 i) 1 1 dark)
+          (recur (inc i)))))))
+
+(def theme
+  {:name    "bevel"
+   :colors  {:desktop        0x008080
+             :frame          dark
+             :frame-active   0x000080
+             :frame-inactive shade
+             :title-fg       light
+             :bg             face
+             :fg             dark
+             :line           shade
+             :accent         dark
+             :disabled       shade
+             :panel-bg       face
+             :button-bg      face
+             :button-hover   face
+             :button-pressed face
+             :button-fg      dark
+             :field-bg       light
+             :field-fg       dark
+             :cursor         dark
+             :selection      0x000080
+             :selection-fg   light
+             :menu-bg        face
+             :popup-bg       face
+             :popup-fg       dark}
+   :metrics {:border 3 :title-h 16 :padding 4 :spacing 4}
+   :paint   {:button   button
+             :menu     menu
+             :text     (field :text)
+             :list     (field :list)
+             :checkbox (field :checkbox)
+             :panel    panel
+             :frame    frame}})

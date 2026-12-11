@@ -38,6 +38,12 @@
 
 (defn widget [st id] (get-in st [:widgets id]))
 
+(defn indexed
+  "[[0 x0] [1 x1] ...] for the elements of xs."
+  [xs]
+  (loop [s xs i 0 acc []]
+    (if (empty? s) acc (recur (rest s) (inc i) (conj acc [i (first s)])))))
+
 ;; ── the tree ──────────────────────────────────────────────────────────────
 
 (defn element? [x] (and (vector? x) (keyword? (first x))))
@@ -95,9 +101,13 @@
       (or (get @fonts p)
           (let [f (beer.font/load-psf p)] (swap! fonts assoc p f) f)))))
 
-(defn padding [w theme] (get w :padding (or (get-in theme [:metrics :padding]) 4)))
-(defn spacing [w theme] (get w :spacing (or (get-in theme [:metrics :spacing]) 4)))
-(defn row? [w] (= :row (or (:layout w) (when (= (:kind w) :row) :row) :column)))
+(defn tight? [w] (= (:kind w) :menu-bar))
+(defn padding [w theme]
+  (get w :padding (if (tight? w) 0 (or (get-in theme [:metrics :padding]) 4))))
+(defn spacing [w theme]
+  (get w :spacing (if (tight? w) 0 (or (get-in theme [:metrics :spacing]) 4))))
+(defn row? [w]
+  (= :row (or (:layout w) (when (or (= (:kind w) :row) (= (:kind w) :menu-bar)) :row) :column)))
 
 ;; ── layout ────────────────────────────────────────────────────────────────
 
@@ -199,9 +209,10 @@
            [:disabled (:disabled? (widget st id))]]))
 
 (defn value
-  "A widget's value: its :bind path in :app, else its :text."
+  "A widget's value: its :bind path in :app (nil if missing), else its
+  :text."
   [st w]
-  (if (:bind w) (or (get-in (:app st) (:bind w)) "") (get w :text "")))
+  (if (:bind w) (get-in (:app st) (:bind w)) (get w :text "")))
 
 ;; ── events ────────────────────────────────────────────────────────────────
 
@@ -221,9 +232,10 @@
           (let [h (:on-event (kind w))
                 hook (get w (get hooks (:type ev)))
                 ev2 (let [r (get-in st [:layout id])]
-                      (if (and r (:x ev))
-                        (assoc ev :rect r :rx (- (:x ev) (first r)) :ry (- (:y ev) (second r)))
-                        ev))
+                      (cond (and r (:x ev))
+                            (assoc ev :rect r :rx (- (:x ev) (first r)) :ry (- (:y ev) (second r)))
+                            r (assoc ev :rect r)
+                            :else ev))
                 [w2 ms] (if h (h w ev2 (:app st)) [w nil])
                 ms (if hook (cons hook (or ms [])) ms)]
             (cond (not (nil? ms)) [(assoc-in st [:widgets id] w2) (vec ms) true]
@@ -272,10 +284,50 @@
                (>= (char-code (nth c 0)) 32))
       c)))
 
+(defn popup-row
+  "The popup item index under (x,y), or nil."
+  [p x y]
+  (when (inside? (:rect p) x y)
+    (let [i (quot (- y (second (:rect p)) 1) (:row-h p))]
+      (when (and (>= i 0) (< i (count (:items p)))) i))))
+
+(defn close-popup [ctx]
+  (assoc (assoc-in ctx [:state :popup] nil) :full? true))
+
+(defn choose [ctx i]
+  (let [it (get (:items (:popup (:state ctx))) i)
+        ctx (close-popup ctx)]
+    (if (and it (:event it)) (assoc ctx :msgs (conj (:msgs ctx) (:event it))) ctx)))
+
+(defn popup-event
+  "While a popup is open it takes the input: the pointer picks a row, a
+  click chooses it (its :event is dispatched), a click outside or Escape
+  closes it, Up/Down/Enter from the keyboard."
+  [ctx ev]
+  (let [p (:popup (:state ctx)) t (:type ev) n (count (:items p))
+        sel! (fn [ctx i] (assoc (assoc-in ctx [:state :popup :sel] i) :popup-dirty? true))]
+    (cond
+      (= t :pointer)
+      (let [i (popup-row p (:x ev) (:y ev))]
+        (if (and i (not= i (:sel p))) (sel! ctx i) ctx))
+      (and (= t :button) (:down? ev))
+      (if (popup-row p (:x ev) (:y ev)) ctx (close-popup ctx))
+      (= t :button)
+      (let [i (popup-row p (:x ev) (:y ev))] (if i (choose ctx i) ctx))
+      (and (= t :key) (:down? ev))
+      (let [k (:key ev)]
+        (cond (= k :escape) (close-popup ctx)
+              (= k :up) (sel! ctx (mod (dec (or (:sel p) 0)) n))
+              (= k :down) (sel! ctx (if (:sel p) (mod (inc (:sel p)) n) 0))
+              (= k :enter) (if (:sel p) (choose ctx (:sel p)) (close-popup ctx))
+              :else ctx))
+      :else ctx)))
+
 (defn raw [ctx ev]
   (let [st (:state ctx) t (:type ev)
         focus (or (:focus st) (:root st))]
     (cond
+      (:popup st) (popup-event ctx ev)
       (= t :pointer)
       (let [id (hit st (:x ev) (:y ev))]
         (-> ctx (set-hover id) (send id {:type :move :x (:x ev) :y (:y ev)})))
@@ -322,9 +374,33 @@
                                 (= (vec (take (count b) path)) (vec b))))))
           (keys (:widgets st))))
 
+(defn item-text [it]
+  (cond (string? it) it
+        (map? it) (str (get it :label ""))
+        :else (pr-str it)))
+
+(defn open-popup
+  "Open a popup of items ({:label :event}; no :event: shown disabled)
+  under widget owner (above it if there is no room below)."
+  [ctx owner items]
+  (let [st (:state ctx) theme (beer.ui.theme/theme) f (font theme)
+        pad (or (get-in theme [:metrics :padding]) 4)
+        [ox oy ow oh] (get-in st [:layout owner])
+        [_ _ ww wh] (get-in st [:layout (:root st)])
+        row-h (+ (:height f) pad)
+        w (min ww (max ow (+ 2 (* 2 pad) (* (:width f) (reduce max 0 (map (fn [it] (count (item-text it))) items))))))
+        h (+ 2 (* row-h (count items)))
+        y (cond (<= (+ oy oh h) wh) (+ oy oh)
+                (>= (- oy h) 0) (- oy h)
+                :else (max 0 (- wh h)))
+        x (max 0 (min ox (- ww w)))]
+    (assoc (assoc-in ctx [:state :popup]
+                     {:owner owner :items (vec items) :sel nil :row-h row-h :rect [x y w h]})
+           :popup-dirty? true)))
+
 (defn builtin
-  "Apply the built-in messages [:ui/set path v] and [:ui/focus id]; the
-  rest are kept for the app."
+  "Apply the built-in messages [:ui/set path v], [:ui/focus id] and
+  [:ui/popup owner items]; the rest are kept for the app."
   [ctx]
   (reduce (fn [ctx m]
             (let [k (first m)]
@@ -332,6 +408,7 @@
                     (let [ctx (assoc-in ctx (into [:state :app] (second m)) (nth m 2))]
                       (apply dirty ctx (bound-to (:state ctx) (second m))))
                     (= k :ui/focus) (set-focus ctx (second m))
+                    (= k :ui/popup) (open-popup ctx (second m) (nth m 2))
                     :else (assoc ctx :msgs (conj (:msgs ctx) m)))))
           (assoc ctx :msgs [])
           (:msgs ctx)))
@@ -341,12 +418,14 @@
   to window state st. -> {:state st2 :msgs [event vectors for the app]
   :dirty #{ids to repaint}}. Pointer events give :enter/:leave/:move,
   :mouse-down/:mouse-up/:click; key events :key-down, :char, :key-up to
-  the focused widget; an unhandled Tab moves the focus."
+  the focused widget; an unhandled Tab moves the focus. :full? true:
+  repaint everything (a popup closed)."
   [st ev]
   (let [ctx (builtin (raw {:state st :msgs [] :dirty #{} :handled? false} ev))]
     {:state (:state ctx)
      :msgs (vec (filter (fn [m] (not (nil? m))) (:msgs ctx)))
-     :dirty (:dirty ctx)}))
+     :dirty (if (:popup-dirty? ctx) (conj (:dirty ctx) :ui/popup) (:dirty ctx))
+     :full? (:full? ctx)}))
 
 ;; ── painting ──────────────────────────────────────────────────────────────
 
@@ -365,13 +444,32 @@
   (beer.gfx/fill-rect-on! surf x y 1 h color)
   (beer.gfx/fill-rect-on! surf (+ x w -1) y 1 h color))
 
+(defn paint-popup
+  "The default popup painter: (f surf popup theme), popup {:rect :items
+  :sel :row-h}."
+  [surf p theme]
+  (let [[x y w h] (:rect p) f (font theme) c (:colors theme)
+        pad (or (get-in theme [:metrics :padding]) 4)]
+    (beer.gfx/fill-rect-on! surf x y w h (:popup-bg c))
+    (frame! surf (:rect p) (:line c))
+    (doseq [[i it] (indexed (:items p))]
+      (let [ry (+ y 1 (* i (:row-h p))) sel? (= i (:sel p))]
+        (when sel? (beer.gfx/fill-rect-on! surf (+ x 1) ry (- w 2) (:row-h p) (:selection c)))
+        (text! surf f (+ x pad 1) (+ ry (quot (- (:row-h p) (:height f)) 2)) (item-text it)
+               (cond (and (map? it) (nil? (:event it))) (:disabled c)
+                     sel? (:selection-fg c)
+                     :else (:popup-fg c))
+               (quot (- w (* 2 pad) 2) (:width f)))))))
+
 (defn painter [w theme]
   (or (:paint w) (get-in theme [:paint (:kind w)]) (:paint (kind w))))
 
 (defn paint-tree! [surf st id theme]
   (let [w (widget st id) r (get-in st [:layout id]) p (painter w theme)]
     (when (and r p)
-      (p surf (assoc w :text (value st w)) r (visual st id) theme))
+      (let [v (value st w)]
+        (p surf (assoc w :value v :text (if (:bind w) (if (nil? v) "" (str v)) v))
+           r (visual st id) theme)))
     (doseq [c (:children w)] (paint-tree! surf st c theme))))
 
 (defn paint!
@@ -381,6 +479,8 @@
   ([surf st ids] (paint! surf st ids (beer.ui.theme/theme)))
   ([surf st ids theme]
    (doseq [id ids] (paint-tree! surf st id theme))
+   (when (:popup st)
+     ((or (get-in theme [:paint :popup]) paint-popup) surf (:popup st) theme))
    nil))
 
 ;; ── the built-in kinds ───────────────────────────────────────────────────
@@ -403,7 +503,10 @@
     (text! surf f tx (+ y (quot (- rh (:height f)) 2)) s color n)))
 
 (defn paint-container [surf w [x y rw rh] vis theme]
-  (beer.gfx/fill-rect-on! surf x y rw rh (or (:bg w) (col theme (if (= (:kind w) :panel) :panel-bg :bg))))
+  (beer.gfx/fill-rect-on! surf x y rw rh
+                          (or (:bg w) (col theme (cond (= (:kind w) :panel) :panel-bg
+                                                       (= (:kind w) :menu-bar) :menu-bg
+                                                       :else :bg))))
   (when (= (:kind w) :panel) (frame! surf [x y rw rh] (col theme :line))))
 
 (def container {:paint paint-container})
@@ -466,7 +569,7 @@
              [(+ (* 2 pad) 2 (* (:width f) (get w :cols 16))) (+ (* 2 pad) 2 (:height f))]))
    :on-event
    (fn [w ev app]
-     (let [s (if (:bind w) (or (get-in app (:bind w)) "") (get w :text ""))
+     (let [s (if (:bind w) (str (or (get-in app (:bind w)) "")) (get w :text ""))
            n (count s)
            c (min n (get w :cursor n))
            move (fn [c2] [(assoc w :cursor c2) []])
@@ -492,7 +595,7 @@
    (fn [surf w r vis theme]
      (let [[x y rw rh] r
            f (font theme) pad (padding w theme)
-           s (:text w) n (count s)
+           s (or (:text w) "") n (count s)
            c (min n (get w :cursor n))
            vis-n (visible-chars rw theme w)
            sc (text-scroll c vis-n)
@@ -505,6 +608,155 @@
          (beer.gfx/fill-rect-on! surf (+ x pad 1 (* (:width f) (- c sc))) ty 1 (:height f)
                                  (col theme :cursor)))))})
 
+;; Checkbox: its value is :checked?, or the :bind path in :app; a click
+;; or Space flips it ([:ui/set path v], :on-change gets v conj'ed).
+
+(def checkbox
+  {:focusable? true
+   :size (fn [w theme]
+           (let [f (font theme) pad (padding w theme)]
+             [(+ (* 2 pad) (:height f) 4 (* (:width f) (count (get w :label ""))))
+              (+ (* 2 pad) (:height f))]))
+   :on-event
+   (fn [w ev app]
+     (let [t (:type ev)
+           v (not (if (:bind w) (get-in app (:bind w)) (:checked? w)))
+           flip (fn [] [(if (:bind w) w (assoc w :checked? v))
+                        (vec (concat (if (:bind w) [[:ui/set (:bind w) v]] [])
+                                     (if (:on-change w) [(conj (:on-change w) v)] [])))])]
+       (cond (:disabled? w) [w nil]
+             (= t :click) (flip)
+             (and (= t :key-down) (= (:key ev) :space)) (flip)
+             :else [w nil])))
+   :paint
+   (fn [surf w [x y rw rh] vis theme]
+     (let [f (font theme) pad (padding w theme) b (:height f)
+           bx (+ x pad) by (+ y (quot (- rh b) 2))
+           on? (if (:bind w) (:value w) (:checked? w))]
+       (beer.gfx/fill-rect-on! surf x y rw rh (or (:bg w) (col theme :bg)))
+       (beer.gfx/fill-rect-on! surf bx by b b (col theme :field-bg))
+       (frame! surf [bx by b b] (col theme (if (contains? vis :focused) :accent :line)))
+       (when on? (beer.gfx/fill-rect-on! surf (+ bx 3) (+ by 3) (- b 6) (- b 6) (col theme :accent)))
+       (text! surf f (+ bx b 4) (+ y (quot (- rh (:height f)) 2)) (get w :label "")
+              (if (contains? vis :disabled) (col theme :disabled) (col theme :fg))
+              (quot (max 0 (- rw b 4 pad)) (:width f)))))})
+
+;; List: :items (strings, or maps shown by :label), one selected: :sel,
+;; or an index at the :bind path. Click selects, a click on the selected
+;; item (or Enter) activates it; Up/Down/PgUp/PgDn/Home/End, the wheel,
+;; and the scroll bar (click above or below the thumb: a page). Sends
+;; [:ui/set path i], :on-select and :on-activate with the item conj'ed.
+;; Scroll position is the widget's own; to start a new list at the top,
+;; give it a new id (as a React key).
+
+(def scrollbar-w 6)
+
+(defn row-height [theme] (+ (:height (font theme)) 2))
+
+(defn list-rows [rect theme] (max 1 (quot (- (nth rect 3) 2) (row-height theme))))
+
+(defn clamp [x lo hi] (max lo (min hi x)))
+
+(def list-box
+  {:focusable? true
+   :size (fn [w theme]
+           (let [f (font theme)]
+             [(+ 4 scrollbar-w (* (:width f) (get w :cols 16)))
+              (+ 2 (* (row-height theme) (get w :rows 6)))]))
+   :on-event
+   (fn [w ev app]
+     (let [items (get w :items []) n (count items)
+           theme (beer.ui.theme/theme)
+           vis (list-rows (:rect ev) theme)
+           sel (if (:bind w) (get-in app (:bind w)) (:sel w))
+           scroll (clamp (get w :scroll 0) 0 (max 0 (- n vis)))
+           t (:type ev) k (:key ev)
+           select (fn [i]
+                    (if (= n 0)
+                      [w []]
+                      (let [i (clamp i 0 (dec n))
+                            sc (cond (< i scroll) i (>= i (+ scroll vis)) (- i vis -1) :else scroll)
+                            w2 (assoc w :scroll sc)
+                            w2 (if (:bind w) w2 (assoc w2 :sel i))]
+                        [w2 (vec (concat (if (:bind w) [[:ui/set (:bind w) i]] [])
+                                         (if (:on-select w) [(conj (:on-select w) (nth items i))] [])))])))
+           activate (fn [i] [w (if (and (:on-activate w) i (< i n)) [(conj (:on-activate w) (nth items i))] [])])
+           scroll-to (fn [sc] [(assoc w :scroll (clamp sc 0 (max 0 (- n vis)))) []])]
+       (cond
+         (:disabled? w) [w nil]
+         (= t :mouse-down)
+         (let [[_ _ rw rh] (:rect ev)]
+           (if (>= (:rx ev) (- rw scrollbar-w 1))
+             (let [track (- rh 2)
+                   ty (if (> n 0) (quot (* track scroll) n) 0)]
+               (scroll-to (if (< (:ry ev) ty) (- scroll vis) (+ scroll vis))))
+             (let [i (+ scroll (quot (- (:ry ev) 1) (row-height theme)))]
+               (cond (>= i n) [w []]
+                     (= i sel) (activate i)
+                     :else (select i)))))
+         (= t :wheel) (scroll-to (- scroll (* 3 (or (:delta ev) 0))))
+         (not= t :key-down) [w nil]
+         (= k :up) (select (if sel (dec sel) 0))
+         (= k :down) (select (if sel (inc sel) 0))
+         (= k :page-up) (select (- (or sel 0) vis))
+         (= k :page-down) (select (+ (or sel 0) vis))
+         (= k :home) (select 0)
+         (= k :end) (select (dec n))
+         (= k :enter) (activate sel)
+         :else [w nil])))
+   :paint
+   (fn [surf w r vis theme]
+     (let [[x y rw rh] r f (font theme)
+           items (get w :items []) n (count items)
+           rows (list-rows r theme) rh1 (row-height theme)
+           sel (if (:bind w) (:value w) (:sel w))
+           scroll (clamp (get w :scroll 0) 0 (max 0 (- n rows)))
+           tw (- rw 2 scrollbar-w)]
+       (beer.gfx/fill-rect-on! surf x y rw rh (col theme :field-bg))
+       (frame! surf r (col theme (if (contains? vis :focused) :accent :line)))
+       (loop [i 0]
+         (when (and (< i rows) (< (+ scroll i) n))
+           (let [j (+ scroll i) ry (+ y 1 (* i rh1)) sel? (= j sel)]
+             (when sel? (beer.gfx/fill-rect-on! surf (+ x 1) ry tw rh1 (col theme :selection)))
+             (text! surf f (+ x 3) (+ ry 1) (item-text (nth items j))
+                    (if sel? (col theme :selection-fg) (col theme :field-fg))
+                    (quot (- tw 4) (:width f)))
+             (recur (inc i)))))
+       (when (> n rows)
+         (let [track (- rh 2) sx (+ x rw -1 (- scrollbar-w))
+               th (max 4 (quot (* track rows) n))
+               ty (quot (* track scroll) n)]
+           (beer.gfx/fill-rect-on! surf sx (+ y 1) scrollbar-w track (col theme :panel-bg))
+           (beer.gfx/fill-rect-on! surf (+ sx 1) (+ y 1 ty) (- scrollbar-w 2) th (col theme :button-bg))))))})
+
+;; Menus: [:menu-bar {} [:menu {:label "File" :items [{:label "Open" :event
+;; [:open]} ...]}] ...]. A menu opens its items in a popup (click, Enter,
+;; Space or Down); an item's :event is dispatched when it is chosen.
+
+(def menu
+  {:focusable? true
+   :size (fn [w theme] (text-size (assoc w :text (get w :label "")) theme 0))
+   :on-event
+   (fn [w ev app]
+     (let [t (:type ev) k (:key ev)
+           open [w [[:ui/popup (:id w) (get w :items [])]]]]
+       (cond (:disabled? w) [w nil]
+             (= t :click) open
+             (and (= t :key-down) (or (= k :enter) (= k :space) (= k :down))) open
+             :else [w nil])))
+   :paint
+   (fn [surf w r vis theme]
+     (let [[x y rw rh] r
+           hi? (or (contains? vis :hover) (contains? vis :focused) (contains? vis :pressed))]
+       (beer.gfx/fill-rect-on! surf x y rw rh (col theme (if hi? :selection :menu-bg)))
+       (centered-text! surf w r (get w :label "")
+                       (col theme (cond (contains? vis :disabled) :disabled hi? :selection-fg :else :fg))
+                       theme)))})
+
+(reg-kind! :menu-bar container)
+(reg-kind! :menu menu)
+(reg-kind! :checkbox checkbox)
+(reg-kind! :list list-box)
 (reg-kind! :window container)
 (reg-kind! :column container)
 (reg-kind! :row container)

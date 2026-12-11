@@ -21,5 +21,10 @@
              :button-fg      0x202020
              :field-bg       0xFFFFFF
              :field-fg       0x000000
-             :cursor         0x3A6EA5}
+             :cursor         0x3A6EA5
+             :selection      0x3A6EA5
+             :selection-fg   0xFFFFFF
+             :menu-bg        0xE0DCD0
+             :popup-bg       0xFFFFFF
+             :popup-fg       0x202020}
    :metrics {:border 2 :title-h 14 :padding 5 :spacing 6}})

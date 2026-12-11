@@ -34,7 +34,12 @@
              :button-fg      0xFFFFFF
              :field-bg       0x1C2028
              :field-fg       0xE5E9F0
-             :cursor         0xE5C07B}
+             :cursor         0xE5C07B
+             :selection      0x5E81AC    ; selected list rows, open menus
+             :selection-fg   0xFFFFFF
+             :menu-bg        0x2E3440
+             :popup-bg       0x434C5E
+             :popup-fg       0xE5E9F0}
    :metrics {:border 1 :title-h 12
              :padding 4 :spacing 4}
    :paint   {}})

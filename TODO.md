@@ -59,6 +59,13 @@ only the rows that changed): echo a character typed at the end of the
 line, redraw only from the first changed column otherwise. Until then
 `scripts/qemu-drive.py` scripts keep lines short.
 
+Seen again 2026-12-11 (beer.ui tests): a ~250-character `r` line lost
+bytes, a closing paren among them, so the REPL sat at the continuation
+prompt with no error. Cheap help before the real fix: count overflowed
+bytes in `console_rx` and have the editor say so (`[console] N bytes
+dropped`) instead of failing silently; a bigger ring only moves the
+limit.
+
 ### WM and widgets
 
 The contract a WM keeps is in docs/console.md "Writing another WM".
@@ -70,7 +77,10 @@ Done (2026-12-11): step 1 of docs/ui.md — `beer.ui.theme` (themes in
 `beer.wm.classic`, `:console {:wm {:ns ...}}`. Step 2: `beer.ui.core`
 (layout, hit testing, focus, `step`, painting; label, button, text).
 Step 3: `beer.ui` (`window!`, view fns, `reg-event`/`reg-sub`, `watch`,
-`dispatch!`) and the `files` package.
+`dispatch!`) and the `files` package. Step 4 (2026-12-12): checkbox,
+list, menus and popups, dialogs (`dialog!`, `ask`), the `bevel` theme
+(painters). Left from step 4: a general `:scroll` container (needs
+clipping or off-screen painting).
 
 - A widget library as a package (`beer.ui`?): buttons, lists, text
   fields, layout, drawing on a canvas surface and turning its `:events`

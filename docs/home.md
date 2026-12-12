@@ -132,9 +132,12 @@ already: only `installed` and `rescan!` look for tars alone. Changes:
   ["src"]`), `src/game/core.beer` with a `-main` that opens a window
   saying hello, and a `README`.
 - **`(beer.pkg/pack! "game")`** writes `/pkg/game.tar` from the
-  project (and `rescan!`s): everyone on the machine gets it. Needs a
-  ustar writer in `beer.ustar` (beerlang's `beer.tar/create` writes
-  through POSIX files, which beeros doesn't have).
+  project (and `rescan!`s): everyone on the machine gets it. With
+  `beer.ustar/archive`/`write!` (written 2026-12-12: byte contents,
+  directories, prefix and pax long names; checked with the host's
+  `tar`). beerlang's `beer.tar/create` writes through `fopen`, past
+  `*fs*`, and cuts contents at a zero byte: beerlang TODO.md request
+  18.
 - Reloading while working: `(beer.reload/ns! 'game.core)`, and the
   editor's `C-c C-k`, as for system namespaces.
 

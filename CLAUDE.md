@@ -63,7 +63,7 @@ beeros/
 │   ├── virtio_blk.beer ← beer.virtio-blk: virtio-blk driver in beerlang (boot default)
 │   ├── ext2.beer      ← beer.ext2: read-only ext2 over a block-device map
 │   ├── fs.beer        ← beer.fs: mount table, path ops (also inside .tar files), *fs* hook; mounts /
-│   ├── ustar.beer     ← beer.ustar: tar index/entries from a ByteBuffer
+│   ├── ustar.beer     ← beer.ustar: tar index/entries from a ByteBuffer; archive/write! (bytes, pax long names)
 │   ├── pkg.beer       ← beer.pkg: /pkg tars on *load-path*, run/exec/resource
 │   ├── input.beer     ← beer.input: event queue, held keys, key->char
 │   ├── virtio_input.beer ← beer.virtio-input: keyboard/mouse/tablet driver

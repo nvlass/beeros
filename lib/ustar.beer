@@ -1,4 +1,4 @@
-;; beer.ustar — read tar archives held in a ByteBuffer
+;; beer.ustar — read and write tar archives held in a ByteBuffer
 ;;
 ;; ustar and its common extensions: the 155-byte name prefix, pax 'x'
 ;; headers (path=, size=) and GNU 'L' long names. A leading "./" is
@@ -9,6 +9,8 @@
 ;;   (def t (index (beer.fs/read-bytes "/pkg/hello.tar")))
 ;;   (keys t)                          ; ("beer.edn" "hello/core.beer" ...)
 ;;   (entry-string buf (get t "beer.edn"))
+;;   (archive [["beer.edn" "{:name \"x\"}"] ["x/" :dir] ["x/a.bmp" bytes]])
+;;   (write! "/pkg/x.tar" entries)     ; archive, then beer.fs/spit!
 
 (ns beer.ustar)
 
@@ -97,3 +99,112 @@
   "The entry's data as a string, or nil if it isn't UTF-8."
   [buf e]
   (beer.bytes/->string (entry-bytes buf e)))
+
+;; ── writing ───────────────────────────────────────────────────────────────
+;; ustar headers; a name too long for name + prefix gets a pax 'x' header
+;; (path=). Contents are bytes, so binary files survive (beerlang's
+;; beer.tar/create takes strings and cuts them at a zero byte).
+
+(defn octal-str
+  "n in octal, zero-padded to width-1 digits (the field's last byte stays NUL)."
+  [n width]
+  (let [s (loop [n n acc ""] (if (= n 0) acc (recur (quot n 8) (str (rem n 8) acc))))
+        s (if (= s "") "0" s)]
+    (when (> (count s) (dec width))
+      (throw (ex-info (str "ustar: " n " doesn't fit in " width " bytes") {:reason :too-big})))
+    (str (apply str (repeat (- width 1 (count s)) "0")) s)))
+
+(defn put-bytes! [buf off src] (beer.bytes/copy! buf off src 0 (beer.bytes/capacity src)))
+(defn put-str! [buf off s] (put-bytes! buf off (beer.bytes/from-string s)))
+
+(defn padded [n] (* block (quot (+ n (dec block)) block)))
+
+(defn header!
+  "Write a header at off: name (and prefix) as bytes, size, type flag
+  (a char code), mode, mtime; then its checksum."
+  [buf off name prefix size flag mode mtime]
+  (put-bytes! buf off name)
+  (put-str! buf (+ off 100) (octal-str mode 8))
+  (put-str! buf (+ off 108) (octal-str 0 8))
+  (put-str! buf (+ off 116) (octal-str 0 8))
+  (put-str! buf (+ off 124) (octal-str size 12))
+  (put-str! buf (+ off 136) (octal-str mtime 12))
+  (beer.bytes/fill! buf (+ off 148) 8 32)
+  (beer.bytes/u8! buf (+ off 156) flag)
+  (put-str! buf (+ off 257) "ustar")
+  (put-str! buf (+ off 263) "00")
+  (when prefix (put-bytes! buf (+ off 345) prefix))
+  (let [sum (loop [i 0 acc 0] (if (>= i block) acc (recur (inc i) (+ acc (beer.bytes/u8 buf (+ off i))))))]
+    (put-str! buf (+ off 148) (octal-str sum 7))
+    (beer.bytes/u8! buf (+ off 155) 32)))
+
+(defn split-name
+  "[name prefix] (as bytes) for a ustar header, or nil if it needs pax."
+  [nb]
+  (let [n (beer.bytes/capacity nb)]
+    (if (<= n 100)
+      [nb nil]
+      (loop [i 0]
+        (cond (>= i n) nil
+              (and (= 47 (beer.bytes/u8 nb i)) (<= i 155) (<= (- n i 1) 100))
+              [(beer.bytes/slice nb (inc i) (- n i 1)) (beer.bytes/slice nb 0 i)]
+              :else (recur (inc i)))))))
+
+(defn pax-path
+  "A pax record \"len path=name\\n\" as bytes (len counts itself)."
+  [nb]
+  (let [base (+ 1 5 (beer.bytes/capacity nb) 1)
+        len (loop [d 1] (let [l (+ base d)] (if (= (count (str l)) d) l (recur (inc d)))))]
+    (beer.bytes/from-string (str len " path=" (beer.bytes/->string nb) "\n"))))
+
+(defn plan
+  "Entries as [{:name bytes :data bytes-or-nil :dir? :pax bytes-or-nil}]."
+  [entries]
+  (vec (map (fn [[nm data]]
+              (let [dir? (= data :dir)
+                    nm (if (and dir? (not (beer.string/ends-with? nm "/"))) (str nm "/") nm)
+                    nb (beer.bytes/from-string nm)
+                    data (cond dir? nil
+                               (string? data) (beer.bytes/from-string data)
+                               (nil? data) (beer.bytes/alloc 0)
+                               :else data)]
+                {:name nb :data data :dir? dir? :pax (when (nil? (split-name nb)) (pax-path nb))}))
+            entries)))
+
+(defn entry-size [e]
+  (+ block
+     (if (:pax e) (+ block (padded (beer.bytes/capacity (:pax e)))) 0)
+     (if (:data e) (padded (beer.bytes/capacity (:data e))) 0)))
+
+(defn archive
+  "A ustar archive (a ByteBuffer) of entries, pairs [name data] (or a
+  map): data a string, a ByteBuffer, or :dir for a directory. opts :mtime
+  (seconds, default 0) :mode (files, 0644; directories get 0755)."
+  ([entries] (archive entries {}))
+  ([entries opts]
+   (let [es (plan (seq entries))
+         buf (beer.bytes/alloc (+ (reduce + 0 (map entry-size es)) (* 2 block)))
+         mtime (get opts :mtime 0)
+         mode (get opts :mode 420)]
+     (reduce (fn [off e]
+               (let [off (if (:pax e)
+                           (let [p (:pax e) pn (beer.bytes/capacity p)]
+                             (header! buf off (beer.bytes/from-string "././@PaxHeader") nil pn 120 420 mtime)
+                             (put-bytes! buf (+ off block) p)
+                             (+ off block (padded pn)))
+                           off)
+                     [nm prefix] (or (split-name (:name e))
+                                     [(beer.bytes/slice (:name e) 0 100) nil])
+                     size (if (:data e) (beer.bytes/capacity (:data e)) 0)]
+                 (header! buf off nm prefix size (if (:dir? e) 53 48) (if (:dir? e) 493 mode) mtime)
+                 (when (:data e) (put-bytes! buf (+ off block) (:data e)))
+                 (+ off block (padded size))))
+             0 es)
+     buf)))
+
+(defn write!
+  "Write the archive of entries (see archive) to path through beer.fs."
+  ([path entries] (write! path entries {}))
+  ([path entries opts]
+   (beer.fs/spit! path (archive entries opts))
+   path))

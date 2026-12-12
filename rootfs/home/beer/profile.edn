@@ -1,0 +1,6 @@
+;; beer's settings, over /etc/beeros.edn (docs/home.md). Personal keys
+;; only: :name :ui :console :keyboard; maps merge key by key, e.g.
+;;   :ui      {:theme beer.themes.paper}
+;;   :console {:wm {:clock-offset 120}}    ; minutes from UTC
+;;   :shadow  true                         ; ~/src/ ahead of /lib/
+{:name "beer"}

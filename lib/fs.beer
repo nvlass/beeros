@@ -145,9 +145,22 @@
       (= path point)
       (beer.string/starts-with? path (str point "/"))))
 
-(defn locate
-  "[fs rest-of-path] for an absolute path."
+;; ~ is the logged-in user's home: beer.user sets home-dir (a fn
+;; returning "/home/beer", or "/" with nobody logged in).
+(defonce home-dir (atom (fn [] "/")))
+
+(defn expand
+  "path with a leading ~ or ~/ replaced by the current user's home."
   [path]
+  (cond (= path "~") (@home-dir)
+        (beer.string/starts-with? path "~/")
+        (let [h (@home-dir)] (str (if (= h "/") "" h) "/" (subs path 2)))
+        :else path))
+
+(defn locate
+  "[fs rest-of-path] for an absolute path (or one starting with ~)."
+  [path]
+  (let [path (expand path)]
   (when (not (beer.string/starts-with? path "/"))
     (throw (ex-info (str "fs: path must be absolute: " path) {:path path :reason :relative-path})))
   (let [point (reduce (fn [best p]
@@ -156,7 +169,7 @@
     (when (nil? point)
       (throw (ex-info (str "fs: nothing mounted for " path) {:path path :reason :not-mounted})))
     [(get @mount-table point)
-     (if (= point "/") path (let [r (subs path (count point))] (if (= r "") "/" r)))]))
+     (if (= point "/") path (let [r (subs path (count point))] (if (= r "") "/" r)))])))
 
 (defn op [k path]
   (let [[fs rel] (locate path)]
@@ -227,7 +240,8 @@
       :else (tar-fail! k path :not-supported))))
 
 (defn path-op [k path]
-  (let [st (when (beer.string/includes? path ".tar/") (split-tar path))]
+  (let [path (expand path)
+        st (when (beer.string/includes? path ".tar/") (split-tar path))]
     (if st (tar-op k path (first st) (second st)) (op k path))))
 
 (defn ls         [path] (path-op :ls path))

@@ -31,13 +31,23 @@
 (defn gfx? [] (try (not (empty? (ns-publics 'beer.gfx))) (catch e false)))
 
 ;; :console {:wm {...}}: windows (beer.wm); {:term {...}}: one full-screen REPL
-(def wm-opts   (get-in config [:console :wm]))
-(def term-opts (get-in config [:console :term]))
+;; :user "beer": log that user in (beer.user, docs/home.md). Their
+;; ~/profile.edn is merged over this file for :ui and :console, ~/src/ goes
+;; on *load-path*, and ~/init.beer runs once the screen is up.
+(require 'beer.user)
+(when (:user config)
+  (try (beer.user/login! (:user config) {:boot? true})
+       (catch e (println (str "[beeros] login " (:user config) ": "
+                              (if (map? e) (:message e) (pr-str e)))))))
+(def settings (beer.user/profile))
+
+(def wm-opts   (get-in settings [:console :wm]))
+(def term-opts (get-in settings [:console :term]))
 
 ;; :ui {:theme ns}: the look of the WM and the widgets (beer.ui.theme)
-(when (and (gfx?) (get-in config [:ui :theme]))
+(when (and (gfx?) (get-in settings [:ui :theme]))
   (try (require 'beer.ui.theme)
-       (beer.ui.theme/use! (get-in config [:ui :theme]))
+       (beer.ui.theme/use! (get-in settings [:ui :theme]))
        (catch e (println (str "[beeros] theme: " (if (map? e) (:message e) (pr-str e)))))))
 
 (when (and wm-opts (gfx?))
@@ -47,3 +57,6 @@
 (when (and term-opts (not wm-opts) (gfx?))
   (require 'beer.term)
   (def term (beer.term/start-repl! (if (map? term-opts) term-opts {}))))
+
+;; The user's own setup, now that the screen is up
+(beer.user/run-init!)

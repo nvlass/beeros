@@ -1,0 +1,4 @@
+;; ~/init.beer: runs when beer logs in, after /etc/init.beer has started
+;; the window manager (docs/home.md). Your own setup goes here, e.g.
+;;   (require 'my.tools)
+;;   (beer.pkg/start "files")

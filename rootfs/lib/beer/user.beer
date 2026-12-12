@@ -1,0 +1,185 @@
+;; beer.user — who is at the machine: users as profiles, not security
+;; (docs/home.md). Logging in picks a home (/home/<login>), settings
+;; (~/profile.edn over /etc/beeros.edn), ~/src/ on *load-path* and
+;; ~/init.beer. One session at a time; the serial REPL shares it.
+;;
+;;   (beer.user/current)          ; => "beer", or nil before anyone logs in
+;;   (beer.user/home)             ; => "/home/beer" ("/" with nobody)
+;;   (beer.user/path "notes")     ; => "/home/beer/notes"; beer.fs takes "~/notes"
+;;   (beer.user/users)            ; => {"beer" {:uid 1000 :name "beer"}}
+;;   (beer.user/add! "nikos" {:name "Nikos"})
+;;   (beer.user/login! "nikos")
+;;   (beer.user/profile)          ; the settings in force: system + profile
+
+(ns beer.user
+  (:require [beer.string :as s]))
+
+(def users-file "/etc/users.edn")
+(def config-file "/etc/beeros.edn")
+(def home-root "/home")
+
+;; Keys a profile may set; the rest of /etc/beeros.edn is the system's.
+(def personal-keys [:name :ui :console :keyboard])
+
+(defonce session (atom nil))       ; {:user "beer" :home "/home/beer"}
+
+;; ── users ─────────────────────────────────────────────────────────────────
+
+(defn read-edn [path default]
+  (try (read-string (beer.fs/slurp path)) (catch e default)))
+
+(defn users "{login info} from /etc/users.edn." [] (or (read-edn users-file {}) {}))
+
+(defn info "A user's entry in /etc/users.edn, or nil." [login] (get (users) login))
+
+(defn home-of "A user's home directory (no trailing /)." [login]
+  (or (:home (info login)) (str home-root "/" login)))
+
+(defn current "The logged-in user's login, or nil." [] (:user @session))
+
+(defn home "The current user's home, or / with nobody logged in." []
+  (or (:home @session) "/"))
+
+(defn path "A path in the current user's home." [rel]
+  (let [h (home)] (str (if (= h "/") "" h) "/" rel)))
+
+(defn uid "The current user's uid (0 with nobody logged in)." []
+  (or (:uid (info (current))) 0))
+
+;; ── settings ──────────────────────────────────────────────────────────────
+
+(defn deep-merge
+  "b over a; maps inside are merged the same way, anything else replaced."
+  [a b]
+  (if (and (map? a) (map? b))
+    (reduce (fn [m k] (assoc m k (deep-merge (get m k) (get b k)))) a (keys b))
+    b))
+
+(defn system-config "/etc/beeros.edn." [] (or (read-edn config-file {}) {}))
+
+(defn profile-of "A user's ~/profile.edn ({} if none)." [login]
+  (or (read-edn (str (home-of login) "/profile.edn") {}) {}))
+
+(defn profile
+  "The settings in force: /etc/beeros.edn with the current user's profile
+  merged over it (only personal-keys; maps merge key by key)."
+  []
+  (let [sys (system-config) u (current)]
+    (if u
+      (let [p (profile-of u)]
+        (reduce (fn [c k] (if (contains? p k) (assoc c k (deep-merge (get c k) (get p k))) c))
+                sys personal-keys))
+      sys)))
+
+(defn display-name "The current user's :name (profile, users.edn), or the login." []
+  (let [u (current)]
+    (when u (or (:name (profile-of u)) (:name (info u)) u))))
+
+;; ── adding users ──────────────────────────────────────────────────────────
+
+(defn valid-login? [login]
+  (and (string? login) (> (count login) 0) (<= (count login) 32)
+       (every? (fn [c] (or (and (>= (int c) 97) (<= (int c) 122))
+                           (and (>= (int c) 48) (<= (int c) 57))
+                           (= c \-) (= c \_)))
+               login)
+       (let [c (int (nth login 0))] (and (>= c 97) (<= c 122)))))
+
+(defn write-users! [us]
+  (beer.fs/spit! users-file
+                 (str ";; Users (beer.user, docs/home.md): login -> :uid :name, optional :home\n{"
+                      (s/join "\n " (map (fn [k] (str (pr-str k) " " (pr-str (get us k)))) (sort (keys us))))
+                      "}\n")))
+
+(defn mkdirs! [p]
+  (when (not (beer.fs/exists? p))
+    (let [parts (filter (fn [x] (not= x "")) (s/split p "/"))]
+      (reduce (fn [acc part]
+                (let [q (str acc "/" part)]
+                  (when (not (beer.fs/exists? q)) (beer.fs/mkdir! q))
+                  q))
+              "" parts)))
+  p)
+
+(def home-dirs ["src" "projects" "notes"])
+
+(defn make-home!
+  "Create login's home and its directories, and a profile.edn if there is
+  none."
+  [login]
+  (let [h (home-of login)]
+    (mkdirs! h)
+    (doseq [d home-dirs] (mkdirs! (str h "/" d)))
+    (when (not (beer.fs/exists? (str h "/profile.edn")))
+      (beer.fs/spit! (str h "/profile.edn")
+                     (str ";; " login "'s settings, over /etc/beeros.edn (docs/home.md)\n"
+                          (pr-str {:name (or (:name (info login)) login)}) "\n")))
+    h))
+
+(defn add!
+  "Add a user: an entry in /etc/users.edn (uid: the next one from 1000)
+  and a home with src/, projects/, notes/ and profile.edn. opts :name
+  :home."
+  ([login] (add! login {}))
+  ([login opts]
+   (when (not (valid-login? login))
+     (throw (ex-info (str "user: bad login " (pr-str login) " (a-z first, then a-z 0-9 - _)")
+                     {:login login :reason :bad-login})))
+   (let [us (users)]
+     (when (get us login)
+       (throw (ex-info (str "user: " login " exists") {:login login :reason :exists})))
+     (let [uid (inc (reduce max 999 (map :uid (vals us))))]
+       (write-users! (assoc us login (merge {:uid uid :name (or (:name opts) login)}
+                                            (select-keys opts [:home]))))
+       (make-home! login)
+       login))))
+
+;; ── sessions ──────────────────────────────────────────────────────────────
+
+(defn src-paths [] (let [u (current)] (if u [(str (home) "/src/")] [])))
+
+(defn apply-ui!
+  "Apply the profile's theme (if the graphics libraries are there)."
+  []
+  (let [t (get-in (profile) [:ui :theme])]
+    (when t
+      (try (require 'beer.ui.theme)
+           ((eval 'beer.ui.theme/use!) t)
+           (catch e (println (str "[beeros] theme: " (if (map? e) (:message e) (pr-str e)))))))))
+
+(defn run-init!
+  "Load ~/init.beer if the current user has one; errors are printed."
+  []
+  (let [f (path "init.beer")]
+    (when (and (current) (beer.fs/exists? f))
+      (try (load-file f)
+           (catch e (println (str "[beeros] " f ": " (if (map? e) (:message e) (pr-str e)))))))))
+
+(defn login!
+  "Start login's session: ~ is their home, ~/src/ goes on *load-path*
+  (after the system's; ahead of it with :shadow true in the profile),
+  their theme applies and ~/init.beer runs. With {:boot? true} (from
+  /etc/init.beer) the theme and init file are left to the caller, which
+  starts the WM in between."
+  ([login] (login! login {}))
+  ([login opts]
+   (when (nil? (info login))
+     (throw (ex-info (str "user: no user " login " in " users-file) {:login login :reason :no-user})))
+   (reset! session {:user login :home (home-of login)})
+   (when (not (beer.fs/exists? (home))) (make-home! login))
+   (reset! beer.pkg/user-paths {:paths (src-paths) :first? (= true (:shadow (profile-of login)))})
+   (beer.pkg/rescan!)
+   (when (not (:boot? opts))
+     (apply-ui!)
+     (run-init!))
+   login))
+
+(defn logout!
+  "End the session: nobody is logged in (~ is /)."
+  []
+  (reset! session nil)
+  (reset! beer.pkg/user-paths {:paths [] :first? false})
+  (beer.pkg/rescan!)
+  nil)
+
+(reset! beer.fs/home-dir home)

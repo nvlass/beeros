@@ -1,7 +1,7 @@
 # Home: users, their files, their projects
 
-Status: design (2026-12-12). Nothing built yet. Step 10 of docs/ui.md
-"Order of work".
+Status: design (2026-12-12); step 1 built (`beer.user`, `~` paths,
+`/home/beer`, login at boot). Step 10 of docs/ui.md "Order of work".
 
 Someone sits down at beeros to write something. They need a place for
 it: their own namespaces, programs in progress, notes, their settings
@@ -82,15 +82,16 @@ system.)
 (beer.user/profile)        ; /etc/beeros.edn merged with the profile
 ```
 
-- **One session at a time** on the screen. A session is: the user, the
-  merged config, `*load-path*` with `~/src/`, the WM and its windows,
-  the history. `*load-path*` is global in beerlang, which fits: one
-  person at the keyboard. Switching user closes the session's windows
-  (asking first if a window says it has unsaved work, later) and starts
-  the next.
-- **The serial REPL is the system's:** no user, `/` as home. It is the
-  maintenance console; `(beer.user/login! ...)` there only changes the
-  screen session.
+- **One session at a time** for the whole machine. A session is: the
+  user, the merged config, `*load-path*` with `~/src/`, the WM and its
+  windows, the history. `*load-path*` is global in beerlang, which fits:
+  one person at the keyboard. Switching user closes the session's
+  windows (asking first if a window says it has unsaved work, later) and
+  starts the next.
+- **The serial REPL shares the session** (decided while building:
+  keeping it the system's would need a user per task, for no gain with
+  one person at the machine). `(beer.user/logout!)` makes nobody logged
+  in: `~` is `/` again.
 - **`~`** in `beer.fs` paths means the current user's home (`beer.fs`
   expands a leading `~/`; with no user, `/`). Programs that store
   things per person write under `~`.
@@ -170,11 +171,33 @@ Opened at login (and from the beer menu, "Home"). A beer.ui window:
 - Later, the editor shows the same as a `*home*` buffer, and the
   desktop shows `desktop.edn`'s icons.
 
+## Built (step 1, 2026-12-12)
+
+- `/lib/beer/user.beer`: `users`, `info`, `current`, `home`, `path`,
+  `uid`, `display-name`, `profile` (only `:name :ui :console :keyboard`
+  from the profile; maps merge at every depth), `add!` (valid logins:
+  a-z first, then a-z 0-9 - _; uids from 1000), `make-home!`, `login!`
+  (`{:boot? true}` leaves the theme and `~/init.beer` to
+  `/etc/init.beer`), `logout!`, `run-init!`, `apply-ui!`.
+- `beer.fs/expand`: a leading `~` or `~/` is `(beer.user/home)`
+  (`beer.fs/home-dir`, a fn; `/` with nobody logged in), in every
+  `beer.fs` call and so in beerlang's `slurp`, `spit`, `load-file` and
+  `require`.
+- `beer.pkg/user-paths`: the user's `~/src/` stays on `*load-path*`
+  through `rescan!` (after the system's paths, or first with `:shadow
+  true` in the profile).
+- `/etc/init.beer` logs `:user` in before the theme and WM start, takes
+  `:ui` and `:console` from the merged profile, and runs `~/init.beer`
+  last. The disk has `/etc/users.edn` with `beer` (uid 1000) and
+  `/home/beer` (profile, an init file with examples, `src/`,
+  `projects/`, `notes/welcome.txt`); `/etc/beeros.edn` has `:user
+  "beer"`.
+
 ## Order of work
 
-1. `beer.user` (users.edn, current, home, `~` in `beer.fs`, login!,
-   profile merge) and `/home/beer` on the disk image; `:user "beer"` in
-   `/etc/beeros.edn`.
+1. (done, above) `beer.user` (users.edn, current, home, `~` in
+   `beer.fs`, login!, profile merge) and `/home/beer` on the disk image;
+   `:user "beer"` in `/etc/beeros.edn`.
 2. `/etc/init.beer` session start; ext2 owner stamping; history in
    `~/history`.
 3. Projects: directory packages in `beer.pkg`, `new!`, a ustar writer

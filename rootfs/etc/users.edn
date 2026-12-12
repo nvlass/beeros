@@ -1,0 +1,2 @@
+;; Users (beer.user, docs/home.md): login -> :uid :name, optional :home
+{"beer" {:uid 1000, :name "beer"}}

@@ -1,0 +1,10 @@
+Welcome to your home on beeros.
+
+  ~/profile.edn   your settings (theme, clock, keyboard), over /etc/beeros.edn
+  ~/init.beer     runs when you log in
+  ~/src/          your namespaces: ~/src/my/tools.beer is (require 'my.tools)
+  ~/projects/     programs in progress (packages as directories)
+  ~/notes/        notes like this one
+
+In a REPL, ~ in a path is your home: (slurp "~/notes/welcome.txt").
+Who you are: (beer.user/current). More: /share/doc/home.md, or F1.

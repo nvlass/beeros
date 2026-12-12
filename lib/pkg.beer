@@ -18,6 +18,9 @@
 
 (defonce pkg-path (atom ["/pkg"]))
 (defonce bin-path (atom ["/bin"]))
+;; The logged-in user's directories for *load-path* (beer.user: ~/src/),
+;; after the system's and the packages', or :first ahead of them all
+(defonce user-paths (atom {:paths [] :first? false}))
 (def lib-path ["/lib/"])          ; *load-path* entries ahead of the packages
 
 (def ^:dynamic *args* [])         ; arguments of the script exec runs
@@ -70,11 +73,14 @@
   nil)
 
 (defn rescan!
-  "Put lib-path and every package tar on *load-path*; returns (installed)."
+  "Put lib-path, every package tar and the user's paths (user-paths) on
+  *load-path*; returns (installed)."
   []
-  (let [ts (tars)]
+  (let [ts (tars)
+        up @user-paths
+        sys (concat lib-path (map (fn [t] (str t "/")) ts))]
     (warn-duplicates! ts)
-    (def beer.core/*load-path* (vec (concat lib-path (map (fn [t] (str t "/")) ts))))
+    (def beer.core/*load-path* (vec (if (:first? up) (concat (:paths up) sys) (concat sys (:paths up)))))
     (installed)))
 
 (defn find-package

@@ -260,13 +260,56 @@ the other options. It must keep this contract:
   (they call them through `beer.wm`), with the same options and results:
   - `(open! opts)` — a window with a terminal: a REPL, or `(:run opts)`
     run with the window's terminal as its console (`*out*`, `*tty*`);
-    closes when that returns. `beer.pkg/start` and F1 help use it.
+    closes when that returns. `beer.pkg/start` and Ctrl-Alt-H help use it.
   - `(canvas! opts)` → `{:id :surface :w :h :scale :events}`, `(show! c)`,
     `(close-canvas! c)` — as described above; `:events` gets the window's
-    input in canvas coordinates and `{:type :close}`.
+    input in canvas coordinates and `{:type :close}`. Options a WM may
+    honour (beer.wm.classic does): `:frame? false` (no frame, at `:x
+    :y`), `:layer :top` (above normal windows), `:focus? false` (don't
+    take the keyboard on opening), `:click-through? true` (a click while
+    another window has the keyboard is delivered, and pointer moves
+    over it too); a canvas that loses the keyboard gets
+    `{:type :focus-out}`.
   - `(close! id)`, `(focus! id)`.
 
   Everything else (`state`, frames, key bindings) is the WM's own.
+
+**Building on the classic WM.** `beer.wm.classic/start!` also takes
+`:top` (pixels kept free at the top: windows are placed and dragged
+below it), `:on-desktop` (fn [x y] for a click on the desktop; default
+a new REPL there) and `:on-key` (fn [ev], true if it handled the key,
+before the WM's own keys). A WM can start it with those and add its own
+windows in the top layer; `beer.wm.bar` does.
+
+### The menu-bar WM (`beer.wm.bar`)
+
+`/lib/beer/wm/bar.beer`; `:console {:wm {:ns beer.wm.bar ...}}` in
+`/etc/beeros.edn` picks it (the configured one since 2026-12-12; without
+`:ns`, `beer.wm` still falls back to the classic WM).
+A bar across the top, after GEM's desktop (Atari ST), GEOS and the
+classic Mac OS: menus on the left, search and a clock on the right. The
+windows are beer.wm.classic's, started with the top kept free; the bar
+is a beer.ui window in the top layer (frameless, click-through, never
+taking the keyboard unless you click the search box).
+
+| | |
+|---|---|
+| **beer** | About, Help (F1), New terminal, Files, themes |
+| **Programs** | the installed packages (`beer.pkg/start`) |
+| **Windows** | the open windows (raise one), close the front one |
+| search box | `beer.search` as you type: a list of results drops down; Enter opens the first, Down goes into the list. A program starts, a command runs in a terminal, anything else opens in the help window |
+| clock | UTC, or `:clock-offset` minutes from it (a WM option) |
+
+Menus drop down as their own top-layer windows (`:drop-list`: the
+pointer or Up/Down select, a click or Enter chooses, Escape or a click
+elsewhere closes). With a menu open, pointing at another title opens
+that one. F10 opens the beer menu; Ctrl-Alt-Space goes to the search
+box; the classic WM's keys still work. A click on the desktop does
+nothing here.
+
+Next: the focused program's own menus in the bar (as on the Mac: a
+beer.ui window could publish its menu bar), a desk-accessory row
+(clock, calculator, notes), icons on the desktop (GEM), a trash.
 
 **Widgets** (buttons, lists, text fields) belong above this, not in the
 WM: a library that draws on a canvas's `:surface` and turns its

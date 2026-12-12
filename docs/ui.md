@@ -542,7 +542,7 @@ Next (planned 2026-12-12), each feeding the following:
    (natives' too), namespaces, packages, commands and `/share/doc` pages.
 8. (done, "Help window" below) A graphical help window (a beer.ui app: search field, results, the
    doc), next to the terminal `beer.help/browse`.
-9. A second WM: a top bar with a search field (help, packages, files),
+9. (done: `beer.wm.bar`, docs/console.md "The menu-bar WM") A second WM: a top bar with a search field (help, packages, files),
    clock, window list. `:console {:wm {:ns ...}}` picks it.
 10. Home: a window at boot (packages, recent files, REPL, help, theme);
     later perhaps the editor's `*home*` buffer.

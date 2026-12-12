@@ -96,6 +96,15 @@
 
 (defn window [id] (some (fn [w] (when (= (:id w) id) w)) (:windows @state)))
 
+;; Windows with :layer :top (a menu bar, its menus) stay above the rest.
+(defn top? [w] (= (:layer w) :top))
+
+(defn stacked "Normal windows, then the top layer, each in its order." [ws]
+  (vec (concat (filter (fn [w] (not (top? w))) ws) (filter top? ws))))
+
+(defn top-margin "Pixels at the top of the screen kept for a bar (:top)." []
+  (get-in @state [:opts :top] 0))
+
 (defn present! [w] (beer.gfx/present! (:surf w) 0 0 (:w w) (:h w) (:x w) (:y w)))
 
 (defn restack!
@@ -119,9 +128,11 @@
         w   (window id)]
     (when w
       (swap! state (fn [st] (assoc st :focus id
-                                   :windows (conj (vec (filter (fn [x] (not= (:id x) id)) (:windows st)))
-                                                  w))))
-      (when (and old (not= (:id old) id)) (draw-frame! old false))
+                                   :windows (stacked (conj (vec (filter (fn [x] (not= (:id x) id)) (:windows st)))
+                                                           w)))))
+      (when (and old (not= (:id old) id))
+        (draw-frame! old false)
+        (when (:canvas old) (offer! (:keys old) {:type :focus-out})))
       (draw-frame! w true)
       (restack!))
     nil))
@@ -144,7 +155,7 @@
          h     (+ border tab-h border (* rows ch) border)
          n     (:next @state)
          x     (max 0 (min (get o :x (+ 40 (* 24 (rem n 10)))) (- (beer.gfx/width) w)))
-         y     (max 0 (min (get o :y (+ 40 (* 24 (rem n 10)))) (- (beer.gfx/height) h)))
+         y     (max (top-margin) (min (get o :y (+ 40 (* 24 (rem n 10)))) (- (beer.gfx/height) h)))
          s     (beer.gfx/surface w h)]
      (when (nil? s) (throw (ex-info "wm: no free surface" {:reason :no-surface})))
      (let [id   n
@@ -154,7 +165,7 @@
                                  :present (fn [] (let [w (window id)] (when w (present! w))))})
            win  (merge fm {:id id :surf s :x x :y y :w w :h h :title (get o :title (str "repl " n))
                            :term t :keys keys})]
-       (swap! state (fn [st] (assoc st :next (inc n) :windows (conj (:windows st) win))))
+       (swap! state (fn [st] (assoc st :next (inc n) :windows (stacked (conj (:windows st) win)))))
        (beer.term/start! t)
        (let [run (:run o)
              r (spawn (fn []
@@ -179,7 +190,7 @@
        (swap! state (fn [st] (assoc st :windows (vec (filter (fn [x] (not= (:id x) id)) (:windows st)))
                                     :focus (when (not= (:focus st) id) (:focus st)))))
        (beer.gfx/surface-free! (:surf w))
-       (let [top (last (:windows @state))]
+       (let [top (last (filter (fn [w] (not (top? w))) (:windows @state)))]
          (if (and top (nil? (:focus @state)))
            (focus! (:id top))
            (restack!))))
@@ -197,8 +208,11 @@
     (when (> (count ws) 1) (focus! (:id (first ws))))))
 
 (defn move! [id x y]
-  (swap! state (fn [st] (assoc st :windows (vec (map (fn [w] (if (= (:id w) id) (assoc w :x x :y y) w))
-                                                    (:windows st))))))
+  (let [m (top-margin)]
+    (swap! state (fn [st] (assoc st :windows (vec (map (fn [w] (if (= (:id w) id)
+                                                                 (assoc w :x x :y (if (top? w) y (max m y)))
+                                                                 w))
+                                                      (:windows st)))))))
   nil)
 
 ;; ── canvases: windows you draw in ───────────────────────────────────────
@@ -223,10 +237,22 @@
   (let [p (canvas-point w)]
     (when p (offer! (:keys w) (assoc ev :x (first p) :y (second p))))))
 
-(defn pointer-moved! []
-  (let [w (focused)]
+(defn pointer-moved!
+  "Pointer moves go to the focused canvas, and to a :click-through? one
+  (a bar) under the pointer, so it can show what the pointer is on; it
+  hears when the pointer leaves."
+  []
+  (let [w (focused)
+        [px py] (:pointer @state)
+        u (window-at px py)
+        u (when (and u (:click-through? u) (:canvas u) (not= u w)) u)
+        h (window (:hover @state))]
     (when (and w (:canvas w) (not (:drag @state)) (canvas-under-pointer? w))
-      (canvas-event! w {:type :pointer}))))
+      (canvas-event! w {:type :pointer}))
+    (when (and h (not= (:id h) (:id u)) (not= h w))
+      (offer! (:keys h) {:type :pointer :x -1 :y -1}))
+    (when u (canvas-event! u {:type :pointer}))
+    (swap! state assoc :hover (when u (:id u)))))
 
 (defn show!
   "Show what was drawn on canvas c's surface (scaled), now."
@@ -256,7 +282,11 @@
   {:type :close} when the WM closes it (then call close-canvas!).
   Ctrl-\\ interrupts the task that made it. Options: :w :h (320x200)
   :scale (2) :title :x :y, :fullscreen true (no frame, the whole screen,
-  scale chosen to fit)."
+  scale chosen to fit), :frame? false (no frame, at :x :y), :layer :top
+  (above normal windows: bars, menus), :focus? false (don't take the
+  keyboard when it opens), :click-through? true (a click on it while
+  another window has the keyboard is delivered, not only a focus
+  change). A canvas that loses the keyboard gets {:type :focus-out}."
   ([] (canvas! {}))
   ([opts]
    (let [cw (get opts :w 320) ch (get opts :h 200)
@@ -265,23 +295,28 @@
          scale (if full? (max 1 (min (quot sw cw) (quot sh ch))) (get opts :scale 2))
          fm (frame-metrics)
          border (:border fm) tab-h (:tab-h fm)
-         [w h ox oy] (if full?
-                       [sw sh (quot (- sw (* scale cw)) 2) (quot (- sh (* scale ch)) 2)]
-                       [(+ (* 2 border) (* scale cw)) (+ border tab-h border (* scale ch) border)
-                        border (+ border tab-h border)])
+         bare? (= false (:frame? opts))
+         [w h ox oy] (cond full?
+                           [sw sh (quot (- sw (* scale cw)) 2) (quot (- sh (* scale ch)) 2)]
+                           bare? [(* scale cw) (* scale ch) 0 0]
+                           :else
+                           [(+ (* 2 border) (* scale cw)) (+ border tab-h border (* scale ch) border)
+                            border (+ border tab-h border)])
          n (:next @state)
+         ymin (if (= (:layer opts) :top) 0 (top-margin))
          x (if full? 0 (max 0 (min (get opts :x (+ 40 (* 24 (rem n 10)))) (- sw w))))
-         y (if full? 0 (max 0 (min (get opts :y (+ 40 (* 24 (rem n 10)))) (- sh h))))
+         y (if full? 0 (max ymin (min (get opts :y (+ 40 (* 24 (rem n 10)))) (- sh h))))
          ws (beer.gfx/surface w h)
          us (beer.gfx/surface cw ch)]
      (when (or (nil? ws) (nil? us)) (throw (ex-info "wm: no free surface" {:reason :no-surface})))
      (let [events (chan 256)
            c {:id n :surface us :w cw :h ch :scale scale :events events}
            win (merge fm {:id n :surf ws :x x :y y :w w :h h :title (get opts :title (str "canvas " n))
-                          :keys events :canvas c :content [ox oy] :frame? (not full?)
+                          :keys events :canvas c :content [ox oy] :frame? (not (or full? bare?))
+                          :layer (:layer opts) :click-through? (:click-through? opts)
                           :owner (current-task)})]
-       (swap! state (fn [st] (assoc st :next (inc n) :windows (conj (:windows st) win))))
-       (focus! n)
+       (swap! state (fn [st] (assoc st :next (inc n) :windows (stacked (conj (:windows st) win)))))
+       (if (= false (:focus? opts)) (restack!) (focus! n))
        c))))
 
 ;; ── input ─────────────────────────────────────────────────────────────────
@@ -303,7 +338,7 @@
   (let [[px py] (:pointer @state)
         w (window-at px py)]
     (if (nil? w)
-      (open! {:x px :y py})
+      (let [f (get-in @state [:opts :on-desktop])] (if f (f px py) (open! {:x px :y py})))
       (let [lx (- px (:x w)) ly (- py (:y w))
             [bx by bs] (close-box w)
             framed? (not= false (:frame? w))]
@@ -311,7 +346,10 @@
           (and framed? (>= lx bx) (< lx (+ bx bs)) (>= ly by) (< ly (+ by bs))) (close! (:id w))
           (and framed? (< ly (+ (:border w) (:tab-h w)))) (do (focus! (:id w))
                                                     (swap! state (fn [st] (assoc st :drag [(:id w) lx ly]))))
-          (not= (:focus @state) (:id w)) (focus! (:id w))
+          (not= (:focus @state) (:id w))
+          (do (focus! (:id w))
+              (when (and (:click-through? w) (:canvas w))
+                (canvas-event! w {:type :button :button :left :down? true})))
           (:canvas w) (canvas-event! w {:type :button :button :left :down? true})
           :else nil)))))
 
@@ -360,7 +398,8 @@
 (defn handle! [ev]
   (let [t (:type ev)]
     (cond
-      (= t :key)    (when (not (wm-key? ev))
+      (= t :key)    (when (not (or (let [f (get-in @state [:opts :on-key])] (and f (f ev)))
+                                   (wm-key? ev)))
                       (let [w (focused)] (when w (offer! (:keys w) ev))))
       (= t :motion) (let [[x y] (:pointer @state)]
                       (pointer! (+ x (:dx ev)) (+ y (:dy ev)))
@@ -388,8 +427,11 @@
 
 (defn start!
   "Take over the screen, the keyboard and the pointer; open one REPL.
-  Options (defaults for new windows): :cols :rows :scale. Called through
-  beer.wm/start!."
+  Options (defaults for new windows): :cols :rows :scale :font. For WMs
+  built on this one (beer.wm.bar): :top (pixels kept free at the top),
+  :on-desktop (fn [x y] for a click on the desktop; default: a new
+  REPL there), :on-key (fn [ev], true if it handled the key). Called
+  through beer.wm/start!."
   ([] (start! {}))
   ([opts]
    (when (nil? (:task @state))

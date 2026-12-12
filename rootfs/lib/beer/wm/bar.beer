@@ -1,0 +1,291 @@
+;; beer.wm.bar — a window manager with a menu bar across the top, after
+;; GEM's desktop (Atari ST), GEOS and the classic Mac OS: menus on the
+;; left, search and a clock on the right. :console {:wm {:ns beer.wm.bar}}
+;; in /etc/beeros.edn picks it.
+;;
+;; The windows are beer.wm.classic's (frames, moving, terminals,
+;; canvases); this namespace starts it with the top of the screen kept
+;; free and adds the bar: a beer.ui window in the top layer. Menus drop
+;; down as their own top-layer windows; so does the list of search
+;; results (beer.search), as you type.
+;;
+;;   beer       About, Help (F1), New terminal, Files, themes
+;;   Programs   the installed packages (beer.pkg/start)
+;;   Windows    the open windows (raise), Close
+;;
+;; Keys, besides beer.wm.classic's: F10 opens the beer menu, Ctrl-Alt-Space
+;; goes to the search box. In a menu: Up/Down, Enter, Escape. In the search
+;; box: Enter opens the first result, Down goes into the results.
+;;
+;; WM options as beer.wm.classic's, plus :clock-offset (minutes from UTC).
+
+(ns beer.wm.bar
+  (:require [beer.wm.classic :as c] [beer.ui :as ui] [beer.ui.core :as core]
+            [beer.ui.theme] [beer.font] [beer.search :as search]
+            [beer.help.window] [beer.string :as s]))
+
+;; The beer.wm front's interface: the classic WM's.
+(def state c/state)
+(def open! c/open!)
+(def canvas! c/canvas!)
+(def show! c/show!)
+(def close-canvas! c/close-canvas!)
+(def close! c/close!)
+(def focus! c/focus!)
+
+(defonce bar (atom nil))           ; the bar's beer.ui window
+(defonce drop (atom nil))          ; the open menu or results window
+
+(defn bar-height []
+  (+ 8 (beer.font/line-height (core/font (beer.ui.theme/theme)))))
+
+;; ── drop-down lists (menus, search results) ───────────────────────────────
+
+(defn row-h [theme] (+ (beer.font/line-height (core/font theme)) (get-in theme [:metrics :padding] 4)))
+
+(defn usable? [it] (not (nil? (:event it))))
+
+(defn step-sel
+  "The next usable item from i in direction d (wrapping), or i."
+  [items i d]
+  (let [n (count items)]
+    (loop [k 1]
+      (if (> k n)
+        i
+        (let [j (rem (+ (or i (if (> d 0) -1 0)) (* d k) (* 2 n)) n)]
+          (if (usable? (nth items j)) j (recur (inc k))))))))
+
+;; A list of {:label :event} (no :event: shown disabled) painted like a
+;; popup: the pointer or Up/Down select, a click or Enter chooses.
+(def drop-list
+  {:focusable? true
+   :on-event
+   (fn [w ev app]
+     (let [items (get w :items []) n (count items)
+           theme (beer.ui.theme/theme)
+           row (when (:ry ev) (let [i (quot (- (:ry ev) 1) (row-h theme))] (when (and (>= i 0) (< i n)) i)))
+           t (:type ev) k (:key ev)
+           choose (fn [i] (if (and i (< i n) (usable? (nth items i)))
+                            [w [[:drop/choose (nth items i)]]]
+                            [w []]))]
+       (cond (or (= t :move) (= t :enter)) [(assoc w :sel row) []]
+             (= t :click) (choose row)
+             (not= t :key-down) [w nil]
+             (= k :down) [(assoc w :sel (step-sel items (:sel w) 1)) []]
+             (= k :up) [(assoc w :sel (step-sel items (:sel w) -1)) []]
+             (= k :enter) (choose (or (:sel w) (step-sel items nil 1)))
+             (= k :escape) [w [[:ui/close]]]
+             :else [w nil])))
+   :paint
+   (fn [surf w r vis theme]
+     ((get-in theme [:paint :popup] core/paint-popup)
+      surf {:rect r :items (get w :items []) :sel (:sel w) :row-h (row-h theme)} theme))})
+
+(core/reg-kind! :drop-list drop-list)
+
+(defn close-drop! []
+  (let [d @drop]
+    (reset! drop nil)
+    (when (and d (get @ui/windows (:id d))) (ui/close! d))))
+
+(defn open-drop!
+  "A drop-down of items at screen (x, y), in the top layer; it takes the
+  keyboard unless focus? is false. A choice is dispatched to the bar."
+  [x y items focus? kind on-closed]
+  (close-drop!)
+  (let [theme (beer.ui.theme/theme)
+        f (core/font theme)
+        pad (get-in theme [:metrics :padding] 4)
+        rows (max 1 (count items))
+        w (max 140 (+ 4 (* 2 pad) (reduce max 0 (map (fn [it] (beer.font/text-width f (core/item-text it))) items))))
+        w (min w 560 (beer.gfx/width))
+        x (max 0 (min x (- (beer.gfx/width) w)))
+        h (+ 2 (* rows (row-h theme)))
+        d (ui/window! (fn [app] [:drop-list {:id :list :key (:n app) :items (:items app) :sel (:sel app)}])
+                      {:x x :y y :w w :h h :scale 1 :frame? false :layer :top :focus? focus?
+                       :focus :list :on-blur [:ui/close] :on-closed on-closed
+                       :app {:items (vec items) :n 0}
+                       :events {:drop/choose (fn [app [_ it]]
+                                               (ui/dispatch! @bar (:event it))
+                                               (ui/dispatch! ui/*window* [:ui/close])
+                                               app)
+                                :drop/items (fn [app [_ its]] (assoc app :items (vec its) :sel nil :n (inc (:n app))))
+                                :drop/first (fn [app _] (assoc app :sel (step-sel (:items app) nil 1) :n (inc (:n app))))}})]
+    (reset! drop (assoc d :kind kind :count (count items)))
+    d))
+
+;; ── what the menus hold ──────────────────────────────────────────────────
+
+(defn app-windows "Normal (not top-layer) windows, back to front." []
+  (filter (fn [w] (not (c/top? w))) (:windows @c/state)))
+
+(defn menu-items [id]
+  (cond
+    (= id :m-beer)
+    [{:label "About beeros" :event [:bar/about]}
+     {:label "Help  (F1)" :event [:bar/help]}
+     {:label "New terminal" :event [:bar/terminal]}
+     {:label "Files" :event [:bar/run "files"]}
+     {:label "Theme: classic" :event [:bar/theme 'beer.themes.classic]}
+     {:label "Theme: paper" :event [:bar/theme 'beer.themes.paper]}
+     {:label "Theme: bevel" :event [:bar/theme 'beer.themes.bevel]}]
+    (= id :m-programs)
+    (let [ps (sort (keys (try (beer.pkg/installed) (catch e {}))))]
+      (if (empty? ps)
+        [{:label "(no packages)"}]
+        (vec (map (fn [p] {:label p :event [:bar/run p]}) ps))))
+    (= id :m-windows)
+    (let [ws (app-windows)]
+      (vec (concat (map (fn [w] {:label (:title w) :event [:bar/focus (:id w)]}) (reverse ws))
+                   [{:label "Close the front window" :event (when (not (empty? ws)) [:bar/close (:id (last ws))])}])))
+    :else []))
+
+(def menus [[:m-beer "beer"] [:m-programs "Programs"] [:m-windows "Windows"]])
+
+;; ── opening things ────────────────────────────────────────────────────────
+
+(defn open-target!
+  "Open a beer.search result's target: start a package, run a command in
+  a terminal, or show the rest in the help window."
+  [t]
+  (let [k (first t)]
+    (cond (= k :package) (beer.pkg/start (second t))
+          (= k :command) (let [nm (second t)]
+                           (c/open! {:title nm :run (fn [] (beer.pkg/exec nm))}))
+          :else (beer.help.window/open! t))))
+
+(def kind-tags {:name "" :ns "ns " :package "program " :command "command " :doc "page "})
+
+(defn result-items [q]
+  (vec (map (fn [e] {:label (str (get kind-tags (:kind e) "") (:title e)
+                                 (if (:summary e) (str "  — " (:summary e)) ""))
+                     :event [:bar/open (:target e)]})
+            (search/search q {:limit 12}))))
+
+(defn layout-rect [id] (get-in @(:state @bar) [:layout id]))
+
+(defn clock [offset]
+  (let [t (+ (beer.mem/unix-time) (* 60 offset))
+        m (rem (quot t 60) 60) h (rem (quot t 3600) 24)]
+    (str (if (< h 10) "0" "") h ":" (if (< m 10) "0" "") m)))
+
+(def events
+  {:bar/menu     (fn [app [_ id]]
+                   (let [[x _ _ _] (layout-rect id) me ui/*window*]
+                     ;; unlight the title when the menu goes, however it goes
+                     (open-drop! x (bar-height) (menu-items id) true :menu
+                                 (fn [] (ui/dispatch! me [:bar/closed id])))
+                     (assoc app :open id)))
+   :bar/closed   (fn [app [_ id]] (if (= (:open app) id) (assoc app :open nil) app))
+   :bar/search   (fn [app [_ q]]
+                   (if (empty? (s/trim q))
+                     (do (close-drop!) app)
+                     (let [items (result-items q)
+                           items (if (empty? items) [{:label "nothing found"}] items)
+                           d @drop
+                           [x _ _ _] (layout-rect :search)]
+                       (if (and d (= (:kind d) :results) (get @ui/windows (:id d))
+                                (= (count items) (:count d)))
+                         (ui/dispatch! d [:drop/items items])
+                         (open-drop! x (bar-height) items false :results nil))
+                       app)))
+   :bar/first    (fn [app _]
+                   (let [d @drop it (when d (first (get-in @(:state d) [:app :items])))]
+                     (when (and it (:event it)) (ui/dispatch! @bar (:event it)))
+                     app))
+   :bar/results  (fn [app _]
+                   (let [d @drop]
+                     (when (and d (= (:kind d) :results))
+                       (ui/dispatch! d [:drop/first])
+                       (c/focus! (:id d))))
+                   app)
+   :bar/escape   (fn [app _] (close-drop!) (assoc app :query ""))
+   :bar/open     (fn [app [_ t]] (close-drop!) (open-target! t) (assoc app :query ""))
+   :bar/about    (fn [app _]
+                   (ui/dialog! {:title "About beeros"
+                                :text (str "beeros: beerlang on bare metal.\n"
+                                           "Window manager beer.wm.bar, theme "
+                                           (:name (beer.ui.theme/theme)) ".\n"
+                                           "F1 for help, or type in the search box.")})
+                   app)
+   :bar/help     (fn [app _] (beer.help.window/open!) app)
+   :bar/terminal (fn [app _] (c/open! {}) app)
+   :bar/run      (fn [app [_ p]] (beer.pkg/start p) app)
+   :bar/theme    (fn [app [_ t]] (beer.ui.theme/use! t) app)
+   :bar/focus    (fn [app [_ id]] (c/focus! id) app)
+   :bar/close    (fn [app [_ id]] (c/close! id) app)
+   :bar/tick     (fn [app _] (assoc app :time (clock (:offset app))))})
+
+;; The bar: a strip in the theme's panel colour with a line under it.
+(defn paint-bar [surf w [x y rw rh] vis theme]
+  (beer.gfx/fill-rect-on! surf x y rw rh (core/col theme :panel-bg))
+  (beer.gfx/fill-rect-on! surf x (+ y rh -1) rw 1 (core/col theme :line)))
+
+;; Its menu titles: drawn on the strip, lit while the pointer is on them
+;; or their menu is open (:open?); a click opens a drop-down window.
+(core/reg-kind! :bar-menu
+                {:size (fn [w theme] (core/text-size (assoc w :text (get w :label "")) theme 0))
+                 :on-event
+                 (fn [w ev app]
+                   (let [t (:type ev)]
+                     (cond (= t :click) [w [[:bar/menu (:id w)]]]
+                           ;; with a menu open, pointing at another title opens that one
+                           (and (= t :enter) (:open app) (not= (:open app) (:id w))) [w [[:bar/menu (:id w)]]]
+                           :else [w nil])))
+                 :paint
+                 (fn [surf w r vis theme]
+                   (let [[x y rw rh] r hi? (or (:open? w) (contains? vis :hover) (contains? vis :pressed))]
+                     (when hi? (beer.gfx/fill-rect-on! surf x y rw (dec rh) (core/col theme :selection)))
+                     (core/centered-text! surf w r (get w :label "")
+                                          (core/col theme (if hi? :selection-fg :fg)) theme)))})
+
+;; The search box: a text field; Down goes into the results, Escape clears.
+(core/reg-kind! :bar-search
+                (assoc core/text-field :on-event
+                       (fn [w ev app]
+                         (let [k (when (= (:type ev) :key-down) (:key ev))]
+                           (cond (= k :down) [w [[:bar/results]]]
+                                 (= k :escape) [(assoc w :cursor 0) [[:bar/escape]]]
+                                 :else ((:on-event core/text-field) w ev app))))))
+
+(defn view [app]
+  (vec (concat [:menu-bar {:id :bar :spacing 0 :paint paint-bar}]
+               (map (fn [[id label]] [:bar-menu {:id id :label label :open? (= id (:open app))}]) menus)
+               [[:label {:id :gap :text "" :grow 1 :fill? false}]
+                [:bar-search {:id :search :bind [:query] :cols 18
+                              :on-change [:bar/search] :on-submit [:bar/first]}]
+                [:label {:id :clock :text (str "  " (:time app) "  ") :fill? false}]])))
+
+(defn open-bar! [opts]
+  (let [offset (get opts :clock-offset 0)
+        w (ui/window! view {:x 0 :y 0 :w (beer.gfx/width) :h (bar-height) :scale 1
+                            :frame? false :layer :top :focus? false :click-through? true
+                            :title "bar" :events events
+                            :app {:query "" :offset offset :time (clock offset)}})]
+    (reset! bar w)
+    (spawn (fn [] (loop []
+                    (sleep 20000)
+                    (when (= w @bar) (ui/dispatch! w [:bar/tick]) (recur)))))
+    w))
+
+(defn on-key [ev]
+  (let [m (or (:mods ev) #{}) k (:key ev)]
+    (when (and (:down? ev) @bar)
+      (cond (and (= k :f10) (empty? m))
+            (do (ui/dispatch! @bar [:bar/menu :m-beer]) true)
+            (and (= k :space) (contains? m :ctrl) (contains? m :alt))
+            (do (c/focus! (:id @bar))
+                (ui/dispatch! @bar [:bar/escape])
+                (ui/dispatch! @bar [:ui/focus :search]) true)
+            :else false))))
+
+(defn start!
+  "Start the classic WM with the top kept for the bar, then the bar.
+  Called through beer.wm/start!."
+  ([] (start! {}))
+  ([opts]
+   (when (nil? (:task @c/state))
+     (c/start! (assoc opts :top (bar-height) :on-key on-key :on-desktop (fn [x y] nil)))
+     (open-bar! opts)
+     (spawn (fn [] (search/search "beer")))   ; warm the index
+     nil)))

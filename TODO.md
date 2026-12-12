@@ -109,8 +109,16 @@ list, menus and popups, dialogs (`dialog!`, `ask`), the `bevel` theme
 (painters). Left from step 4: a general `:scroll` container (needs
 clipping or off-screen painting). Step 5: `beer.ui.objects` (handles,
 setters, listeners as a beer.ui app) and `files-obj`. Step 6: fonts. Step 7: `beer.search` (docs/ui.md
-"Search"). Step 8: the help window (`beer.help.window`, F1). Next: step
-9, a second WM with a top bar.
+"Search"). Step 8: the help window (`beer.help.window`, F1). Step 9:
+`beer.wm.bar` (menus, search, clock; docs/console.md "The menu-bar
+WM"); the configured WM since 2026-12-12. To do: document how to
+switch WMs (a "use" page) and make it switchable without editing
+`/etc/beeros.edn` by hand: `beer.wm/stop!` (no WM has one yet: give
+the input queue, the keyboard hooks and the screen back), then
+`start!` the other, perhaps a menu item and `(beer.wm/switch! 'ns)`;
+windows don't survive (their programs could, later). Next: step 10,
+home. Bar later: the focused program's
+menus in the bar, desk accessories, desktop icons.
 
 - A widget library as a package (`beer.ui`?): buttons, lists, text
   fields, layout, drawing on a canvas surface and turning its `:events`

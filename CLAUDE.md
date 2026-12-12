@@ -84,6 +84,7 @@ beeros/
 │   └── lib/beer/      ← term.beer (beer.term: VT100 emulator + REPL), font.beer (beer.font:
 │                         .bfnt/PSF fonts by name, measuring, proportional text; docs/ui.md "Fonts"),
 │                         wm.beer (beer.wm: front over the running WM), wm/classic.beer (the WM),
+│                         wm/bar.beer (beer.wm.bar: classic + a menu bar with search, top layer),
 │                         ui.beer (beer.ui: windows of widgets, re-frame style),
 │                         ui/objects.beer (beer.ui.objects: handles, setters, listeners over beer.ui),
 │                         ui/theme.beer (beer.ui.theme), ui/core.beer (beer.ui.core: widgets,
@@ -370,12 +371,15 @@ survived by `(catch :interrupt e ...)`). docs/console.md "Two REPLs".
 
 **Window manager.** `beer.wm` (`rootfs/lib/beer/wm.beer`) is a front that
 forwards to the WM named by `:console {:wm {:ns ...}}`; the one there is
-`beer.wm.classic` (`wm/classic.beer`, colours and frames from
+`beer.wm.bar` (below), built on `beer.wm.classic` (`wm/classic.beer`, colours and frames from
 `beer.ui.theme`, `:ui {:theme ...}`; docs/ui.md). It puts each REPL in a window: its own `beer.gfx` surface,
 composited through a C owner map (`own!`, `present!`, `fill-owned!`;
 `kernel/gfx.c`), a software cursor (`cursor!`). The WM task alone reads
 `beer.input/queue` and feeds keys to the focused window's channel.
-docs/console.md "Window manager".
+docs/console.md "Window manager". `beer.wm.bar` (`wm/bar.beer`) is the
+classic WM started with `:top`/`:on-key`/`:on-desktop` plus a menu bar
+(a beer.ui window in the top layer: menus as drop-down windows, search
+over beer.search, clock); docs/console.md "The menu-bar WM".
 
 **Help.** `beer.help` (`rootfs/lib/beer/help.beer`): `describe`, `apropos`,
 `namespaces`, `available` (files on `*load-path*` not loaded yet; RET in

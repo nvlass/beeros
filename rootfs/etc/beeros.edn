@@ -6,11 +6,11 @@
  ;; patched /lib/beer/tty.beer etc. survives a reboot: [beer.tty]
  :reload   []
  ;; On a screen: :wm, windows with REPLs (beer.wm; :ns picks the window
- ;; manager; options :cols :rows :scale :font for new windows; :font
+ ;; manager: beer.wm.classic, or beer.wm.bar for a menu bar with search; options :cols :rows :scale :font for new windows; :font
  ;; defaults to the theme's :mono, nil is the 8x8 at :scale 2), or :term,
  ;; one full-screen REPL (beer.term; :scale :cols :rows :x :y :fg :bg
  ;; :font). :wm wins if both are set.
- :console  {:wm {:ns beer.wm.classic :cols 80 :rows 24 :scale 1}}
+ :console  {:wm {:ns beer.wm.bar :cols 80 :rows 24 :scale 1}}
  ;; The look (docs/ui.md): a namespace defining `theme`, from
  ;; /lib/beer/themes (beer.themes.classic, beer.themes.paper)
  :ui       {:theme beer.themes.classic}

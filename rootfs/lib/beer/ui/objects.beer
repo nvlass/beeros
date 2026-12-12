@@ -1,0 +1,336 @@
+;; beer.ui.objects — UI objects you hold and change (docs/ui.md, library B)
+;;
+;; An API in the style of Swing: components are handles, changed with
+;; setters, with listeners for what happens to them. Underneath, a frame
+;; is a beer.ui window and this library is a beer.ui app: the components
+;; are data in the frame's app state, a setter is an event, the view is
+;; drawn from the data. Same widgets and themes as beer.ui.
+;;
+;;   (def f  (frame "Hello"))
+;;   (def tf (text-field {:cols 16}))
+;;   (def ok (button "OK"))
+;;   (add! f (column tf (row ok (button "Cancel"))))
+;;   (on-action! ok (fn [e] (println "hello" (text tf))))
+;;   (show! f)
+;;   (set-text! tf "world")              ; from the REPL: applied when it returns
+;;
+;; Setters called from another task wait until the frame has applied
+;; them; called from a listener (the frame's own task) they are queued
+;; and applied right after it. Getters read the frame's committed state.
+
+(ns beer.ui.objects
+  (:require [beer.ui :as ui] [beer.ui.core :as core]))
+
+(defonce counter (atom 0))
+(defonce loose (atom {}))        ; components not in a shown frame: id -> data
+(defonce homes (atom {}))        ; id -> the window id of the frame it is in
+(defonce listeners (atom {}))    ; id -> {:action [fs] :change [fs] :select [fs] :close [fs]}
+
+(defn handle [id] {:objects/id id})
+(defn id-of [h] (:objects/id h))
+
+;; ── where a component's data lives ───────────────────────────────────────
+
+(defn window-of [id] (let [n (get @homes id)] (when n (ui/window n))))
+
+(defn data
+  "The component's data: from its frame's committed state, or the loose
+  table before it is shown."
+  [h]
+  (let [id (id-of h) w (window-of id)]
+    (if w
+      (get-in (ui/state w) [:app :objects/components id])
+      (get @loose id))))
+
+(defn subtree-ids [table id]
+  (cons id (mapcat (fn [c] (subtree-ids table c)) (:children (get table id)))))
+
+(defn take-loose!
+  "Remove the component id and what it contains from the loose table;
+  their data, as a map."
+  [id]
+  (let [table @loose
+        ids (subtree-ids table id)
+        m (reduce (fn [acc i] (assoc acc i (get table i))) {} ids)]
+    (swap! loose (fn [t] (reduce dissoc t ids)))
+    m))
+
+(defn change-app!
+  "Apply (f app) in frame window w: queued from w's own task, else sent
+  and waited for."
+  [w f]
+  (if (ui/in-window? w)
+    (ui/dispatch! w [:objects/update f nil])
+    (let [ch (chan 1)]
+      (ui/dispatch! w [:objects/update f ch])
+      (<! ch)))
+  nil)
+
+(defn change!
+  "Change component h's data with (f data)."
+  [h f]
+  (let [id (id-of h) w (window-of id)]
+    (if w
+      (change-app! w (fn [app] (update-in app [:objects/components id] f)))
+      (swap! loose update id f))
+    h))
+
+;; ── components ───────────────────────────────────────────────────────────
+
+(defn handle? [x] (and (map? x) (contains? x :objects/id)))
+
+(defn opts-and [xs]                       ; [opts children] from (opts? & xs)
+  (let [x (first xs)]
+    (if (and (map? x) (not (handle? x))) [x (rest xs)] [{} xs])))
+
+(defn component!
+  "A new loose component of kind k with data m; its handle."
+  [k m]
+  (let [id [:o (swap! counter inc)]]
+    (swap! loose assoc id (assoc m :kind k))
+    (handle id)))
+
+(defn container! [k xs]
+  (let [[o cs] (opts-and xs)
+        h (component! k (assoc o :children []))]
+    (doseq [c cs]
+      (let [cid (id-of c)]
+        (swap! loose update (id-of h) update :children conj cid)))
+    h))
+
+(defn frame
+  "A top-level window, not shown yet. Options :x :y :w :h :scale
+  :center (beer.ui/window! options)."
+  ([title] (frame title {}))
+  ([title opts] (component! :frame {:title title :opts opts :children []})))
+
+(defn column "A column of components; first arg may be options (:grow ...)." [& xs] (container! :column xs))
+(defn row "A row of components; first arg may be options." [& xs] (container! :row xs))
+(defn panel "A framed group (a column; :layout :row for a row)." [& xs] (container! :panel xs))
+
+(defn label ([text] (label text {})) ([text opts] (component! :label (assoc opts :text text))))
+
+(defn button
+  "A push button; listen with on-action!."
+  ([text] (button text {}))
+  ([text opts] (component! :button (assoc opts :label text))))
+
+(defn text-field
+  "A one-line text field: on-change! per edit, on-action! on Enter."
+  ([] (text-field {}))
+  ([opts] (component! :text (assoc opts :value (get opts :text "")))))
+
+(defn checkbox
+  "A checkbox: on-change! when it flips. Option :checked? (false)."
+  ([text] (checkbox text {}))
+  ([text opts] (component! :checkbox (assoc opts :label text :value (boolean (:checked? opts))))))
+
+(defn list-box
+  "A list of items (strings, or maps shown by :label): on-select!,
+  on-action! (Enter, or a click on the selected item)."
+  ([items] (list-box items {}))
+  ([items opts] (component! :list (assoc opts :items (vec items) :value nil :key 0))))
+
+(defn menu-item
+  "An item for a menu; f (optional) is an action listener."
+  ([text] (menu-item text nil))
+  ([text f]
+   (let [h (component! :menu-item {:label text})]
+     (when f (swap! listeners update-in [(id-of h) :action] (fn [fs] (conj (or fs []) f))))
+     h)))
+
+(defn menu "A menu of menu-items." [text & items]
+  (let [h (container! :menu items)]
+    (swap! loose update (id-of h) assoc :label text)
+    h))
+
+(defn menu-bar "A bar of menus." [& menus] (container! :menu-bar menus))
+
+(defn hiccup
+  "Plain beer.ui widgets inside a frame (their events go to reg-event
+  handlers)."
+  [tree]
+  (component! :objects/hiccup {:tree tree}))
+
+;; ── the view: component data -> beer.ui tree ─────────────────────────────
+
+(defn bind-path [id] [:objects/components id :value])
+
+(defn render [table id]
+  (let [c (get table id)
+        k (:kind c)
+        kids (fn [] (map (fn [cid] (render table cid)) (:children c)))
+        base (assoc (dissoc c :children :kind :value :title :opts) :id id)]
+    (cond
+      (= k :objects/hiccup) (:tree c)
+      (= k :frame) (into [:window base] (kids))
+      (= k :button) [:button (assoc base :on-click [:objects/action id])]
+      (= k :text) [:text (assoc base :bind (bind-path id)
+                                :on-change [:objects/change id] :on-submit [:objects/action id])]
+      (= k :checkbox) [:checkbox (assoc base :bind (bind-path id) :on-change [:objects/change id])]
+      (= k :list) [:list (assoc base :bind (bind-path id)
+                                :on-select [:objects/select id] :on-activate [:objects/action id])]
+      (= k :menu) [:menu (assoc base :items
+                                (vec (map (fn [cid]
+                                            (let [it (get table cid)]
+                                              {:label (:label it)
+                                               :event (when (not (:disabled? it)) [:objects/action cid])}))
+                                          (:children c))))]
+      :else (into [k base] (kids)))))
+
+(defn view [app] (render (:objects/components app) (:objects/root app)))
+
+;; ── listeners and the frame's handlers ───────────────────────────────────
+
+(defn listen! [h kind f]
+  (swap! listeners update-in [(id-of h) kind] (fn [fs] (conj (or fs []) f)))
+  h)
+
+(defn on-action!
+  "(f event) when h is activated: a button or menu item pressed, Enter in
+  a text field (the text), a list item opened (the item)."
+  [h f] (listen! h :action f))
+
+(defn on-change!
+  "(f event) when h's value changes: text field (each edit), checkbox."
+  [h f] (listen! h :change f))
+
+(defn on-select! "(f event) when a list's selection moves (the item)." [h f] (listen! h :select f))
+
+(defn on-close! "(f event) when frame h is closed." [h f] (listen! h :close f))
+
+(defn fire [id kind v]
+  (doseq [f (get-in @listeners [id kind])]
+    (try (f {:source (handle id) :type kind :value v})
+         (catch e (println (str "[objects] " kind " listener: " (if (map? e) (:message e) (pr-str e))))))))
+
+(defn self [app] (window-of (:objects/root app)))
+
+(defn later
+  "Fire in a later event, so listeners see the committed state."
+  [kind]
+  (fn [app [_ id v]] (ui/dispatch! (self app) [:objects/fire id kind v]) app))
+
+(def events
+  {:objects/update (fn [app [_ f reply]]
+                     (let [a (f app)]
+                       (when reply (ui/dispatch! (self app) [:objects/reply reply]))
+                       a))
+   :objects/reply  (fn [app [_ ch]] (offer! ch true) app)
+   :objects/action (later :action)
+   :objects/change (later :change)
+   :objects/select (later :select)
+   :objects/fire   (fn [app [_ id kind v]] (fire id kind v) app)
+   :objects/close  (fn [app _]
+                     (let [root (:objects/root app) ids (keys (:objects/components app))
+                           w (self app)]
+                       (fire root :close nil)
+                       (swap! listeners (fn [m] (reduce dissoc m ids)))
+                       (swap! homes (fn [m] (reduce dissoc m ids)))
+                       (ui/dispatch! w [:ui/close])
+                       app))})
+
+;; ── frames and structure ─────────────────────────────────────────────────
+
+(defn show!
+  "Open frame f on screen (once)."
+  [f]
+  (let [id (id-of f)]
+    (when (nil? (window-of id))
+      (let [table (take-loose! id)
+            c (get table id)
+            app {:objects/root id :objects/components table}
+            w (ui/window! view (merge (:opts c)
+                                      {:title (:title c) :app app :events events
+                                       :on-close [:objects/close]}))]
+        (swap! homes (fn [m] (reduce (fn [m i] (assoc m i (:id w))) m (keys table))))))
+    f))
+
+(defn add!
+  "Add components to a container (or frame), at the end."
+  [parent & children]
+  (let [pid (id-of parent) w (window-of pid)]
+    (if (nil? w)
+      (doseq [c children]
+        (swap! loose update pid update :children conj (id-of c)))
+      (let [tables (map (fn [c] (take-loose! (id-of c))) children)
+            moved (apply merge tables)
+            cids (map id-of children)]
+        (swap! homes (fn [m] (reduce (fn [m i] (assoc m i (:id w))) m (keys moved))))
+        (change-app! w (fn [app]
+                         (-> app
+                             (update :objects/components merge moved)
+                             (update-in [:objects/components pid :children] into cids)))))))
+  parent)
+
+(defn remove!
+  "Take component c out of container parent (it can be added again)."
+  [parent c]
+  (let [pid (id-of parent) cid (id-of c) w (window-of pid)
+        drop-c (fn [cs] (vec (filter (fn [x] (not= x cid)) cs)))]
+    (if (nil? w)
+      (swap! loose update pid update :children drop-c)
+      (let [app (:app (ui/state w))
+            ids (subtree-ids (:objects/components app) cid)
+            moved (reduce (fn [acc i] (assoc acc i (get-in app [:objects/components i]))) {} ids)]
+        (change-app! w (fn [app]
+                         (-> app
+                             (update-in [:objects/components pid :children] drop-c)
+                             (update :objects/components (fn [t] (reduce dissoc t ids))))))
+        (swap! homes (fn [m] (reduce dissoc m ids)))
+        (swap! loose merge moved)))
+    parent))
+
+(defn close! "Close frame f." [f] (let [w (window-of (id-of f))] (when w (ui/dispatch! w [:objects/close]))))
+
+;; ── getters and setters ──────────────────────────────────────────────────
+
+(defn text
+  "A text field's text, a label's text, a button's or checkbox's label."
+  [h]
+  (let [d (data h)]
+    (cond (= (:kind d) :text) (:value d)
+          (= (:kind d) :label) (:text d)
+          :else (:label d))))
+
+(defn set-text!
+  "Set what text returns."
+  [h s]
+  (change! h (fn [d] (cond (= (:kind d) :text) (assoc d :value s :cursor (count s))
+                           (= (:kind d) :label) (assoc d :text s)
+                           :else (assoc d :label s)))))
+
+(defn checked? [h] (boolean (:value (data h))))
+(defn set-checked! [h v] (change! h (fn [d] (assoc d :value (boolean v)))))
+
+(defn items [h] (:items (data h)))
+
+(defn set-items!
+  "Replace a list's items: nothing selected, scrolled to the top."
+  [h xs]
+  (change! h (fn [d] (assoc d :items (vec xs) :value nil :key (inc (get d :key 0))))))
+
+(defn selected-index [h] (:value (data h)))
+
+(defn selected
+  "The selected item of a list, or nil."
+  [h]
+  (let [d (data h) i (:value d)]
+    (when (and i (< i (count (:items d)))) (nth (:items d) i))))
+
+(defn select! [h i] (change! h (fn [d] (assoc d :value i))))
+
+(defn enabled? [h] (not (:disabled? (data h))))
+(defn set-enabled! [h v] (change! h (fn [d] (assoc d :disabled? (not v)))))
+
+(defn set-prop!
+  "Set any widget option (beer.ui.core's: :grow, :cols, :align, ...)."
+  [h k v]
+  (change! h (fn [d] (assoc d k v))))
+
+(defn focus!
+  "Give h the keyboard."
+  [h]
+  (let [w (window-of (id-of h))]
+    (when w (ui/dispatch! w [:ui/focus (id-of h)]))
+    h))

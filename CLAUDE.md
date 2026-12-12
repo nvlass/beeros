@@ -83,13 +83,15 @@ beeros/
 │   └── lib/beer/      ← term.beer (beer.term: VT100 emulator + REPL), font.beer (PSF fonts),
 │                         wm.beer (beer.wm: front over the running WM), wm/classic.beer (the WM),
 │                         ui.beer (beer.ui: windows of widgets, re-frame style),
+│                         ui/objects.beer (beer.ui.objects: handles, setters, listeners over beer.ui),
 │                         ui/theme.beer (beer.ui.theme), ui/core.beer (beer.ui.core: widgets,
 │                         layout, events, painting; docs/ui.md), themes/ (classic, paper, bevel),
 │                         help.beer (beer.help: docs browser),
 │                         image.beer (beer.image: BMP), srv.beer (beer.srv: /srv named channels)
 ├── packages/<name>/   ← packages (beer.edn, src/, assets/) → /pkg/<name>.tar:
 │                         hello (sample), beermacs (editor, docs/beermacs.md), bounce (canvas demo),
-│                         files (file browser on beer.ui: menus, list, dialog)
+│                         files (file browser on beer.ui: menus, list, dialog),
+│                         files-obj (the same in beer.ui.objects)
 ├── scripts/qemu-drive.py ← scripted REPL + monitor/QMP input for QEMU tests
 ├── scripts/net-bench.beer ← network stack hot-path costs, host and QEMU
 ├── scripts/net-smoke.beer ← raw-frame ARP + ping over virtio-net (make run NET=1)

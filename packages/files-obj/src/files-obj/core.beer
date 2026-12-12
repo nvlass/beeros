@@ -1,0 +1,60 @@
+;; files-obj — the files browser again, written with beer.ui.objects
+;;
+;; Same behaviour as the files package (whose fs helpers it uses), in the
+;; object style: components held in locals, state in atoms, listeners
+;; that call setters. Compare with files/core.beer (data style).
+
+(ns files-obj.core
+  (:require [beer.ui.objects :as o] [beer.ui :as ui] [files.core :as fs]))
+
+(defn -main
+  "Open the browser at path (default /)."
+  [& args]
+  (let [f      (o/frame "files (objects)")
+        up     (o/button "..")
+        path   (o/text-field {:cols 24 :grow 1})
+        lst    (o/list-box [] {:rows 10 :grow 1})
+        dirs   (o/checkbox "Directories first" {:checked? true})
+        status (o/label "")
+        cwd    (atom nil)
+        shown  (fn [es]
+                 (let [es (sort-by :name es)]
+                   (if (o/checked? dirs)
+                     (vec (concat (filter :dir? es) (filter (fn [e] (not (:dir? e))) es)))
+                     (vec es))))
+        go!    (fn [p]
+                 (try
+                   (let [es (fs/listing p)]
+                     (reset! cwd p)
+                     (o/set-items! lst (shown es))
+                     (o/select! lst 0)
+                     (o/set-text! path p)
+                     (o/set-text! status (str (count es) " entries")))
+                   (catch e (o/set-text! status (str p ": " (if (map? e) (:message e) (pr-str e)))))))
+        open!  (fn [e]
+                 (let [p (fs/join @cwd (:name e))]
+                   (if (:dir? e)
+                     (go! p)
+                     (ui/dialog! {:title (:name e) :text (fs/file-info p)}))))
+        theme! (fn [t] (fn [_] (beer.ui.theme/use! t)))]
+    (o/add! f
+            (o/menu-bar
+             (o/menu "File"
+                     (o/menu-item "Up" (fn [_] (go! (fs/parent @cwd))))
+                     (o/menu-item "Home" (fn [_] (go! "/")))
+                     (o/menu-item "Close" (fn [_] (o/close! f))))
+             (o/menu "View"
+                     (o/menu-item "Classic" (theme! 'beer.themes.classic))
+                     (o/menu-item "Paper" (theme! 'beer.themes.paper))
+                     (o/menu-item "Bevel" (theme! 'beer.themes.bevel))))
+            (o/column {:grow 1}
+                      (o/row {:padding 0} up path)
+                      lst dirs status))
+    (o/on-action! up (fn [_] (go! (fs/parent @cwd))))
+    (o/on-action! path (fn [e] (go! (:value e))))
+    (o/on-action! lst (fn [e] (open! (:value e))))
+    (o/on-change! dirs (fn [_] (o/set-items! lst (shown (fs/listing @cwd)))))
+    (o/show! f)
+    (o/focus! lst)
+    (go! (or (first args) "/"))
+    f))

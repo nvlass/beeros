@@ -83,14 +83,15 @@
 
 (defn rebuild
   "st with the widgets of tree: a widget that was there before (same id,
-  same kind) keeps its own state (cursor, ...), the tree's options win."
+  same kind, same :key) keeps its own state (cursor, scroll, ...), the
+  tree's options win. A new :key starts it afresh."
   [win st tree]
   (let [fresh (mark-opts (core/state tree (:app st)))
         old (:widgets st)
         ws (reduce (fn [acc [id w]]
                      (let [o (get old id)]
                        (assoc acc id
-                              (if (and o (= (:kind o) (:kind w)))
+                              (if (and o (= (:kind o) (:kind w)) (= (:key o) (:key w)))
                                 (merge (reduce dissoc o (:ui/opts o)) w)
                                 w))))
                    {} (:widgets fresh))
@@ -240,13 +241,18 @@
      (reset! (:state win) st)
      (core/paint! (:surface c) st)
      (beer.wm/show! c)
-     (swap! windows assoc (:id win) win)
      (beer.ui.theme/on-change! [:ui (:id win)]
                                (fn [_] (offer! (:events c) {:type :ui/theme})))
-     (spawn (fn [] (run-loop win)))
-     win)))
+     (let [win (assoc win :task (spawn (fn [] (run-loop win))))]
+       (swap! windows assoc (:id win) win)
+       win))))
 
 (defn window "The window with id n." [n] (get @windows n))
+
+(defn in-window?
+  "True when called from window w's own task (its handlers)."
+  [w]
+  (= (current-task) (:task w)))
 
 (defn state "A window's state (read only: change it with dispatch!)." [w] @(:state w))
 

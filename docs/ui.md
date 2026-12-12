@@ -1,6 +1,6 @@
 # UI: themes, widget libraries, swappable WMs
 
-Design; steps 1 to 4 of "Order of work" are built (2026-12-12). It builds on what
+Design; steps 1 to 5 of "Order of work" are built (2026-12-12). It builds on what
 exists: `beer.gfx` surfaces, `beer.input` events, `beer.font`, and the
 WM contract and canvases in docs/console.md.
 
@@ -439,6 +439,30 @@ Consequences:
   B program can be inspected as data.
 - Mixing is one way: a B frame can hold plain hiccup (`(hiccup [...])`),
   an A window can't hold B components (there would be no handles).
+
+### Built (step 5)
+
+`beer.ui.objects` (`/lib/beer/ui/objects.beer`):
+
+| | |
+|---|---|
+| components | `frame`, `column`, `row`, `panel` (first arg may be options), `label`, `button`, `text-field`, `checkbox`, `list-box`, `menu-bar`, `menu`, `menu-item` (optional listener), `hiccup` (plain beer.ui widgets) |
+| structure | `add!`, `remove!`, `show!`, `close!` |
+| getters | `text`, `checked?`, `items`, `selected`, `selected-index`, `enabled?`, `data` |
+| setters | `set-text!`, `set-checked!`, `set-items!` (fresh list: new `:key`), `select!`, `set-enabled!`, `set-prop!` (any widget option), `focus!` |
+| listeners | `on-action!`, `on-change!`, `on-select!`, `on-close!`: `(f {:source :type :value})` |
+
+Components made before `show!` live in a loose table; `show!` moves a
+frame's tree into its window's app state, `add!` on a shown frame moves
+the new ones in. Listeners run one event after the change they report,
+so they see it committed. Two things were added to A for B: windows
+record their task (`beer.ui/in-window?`, to tell a listener's setter
+from the REPL's), and a widget's `:key` (a new one drops its local
+state, as when its id changes).
+
+Demo: the `files-obj` package, the same browser in the object style
+(it uses the `files` package's fs helpers, so only the UI code
+differs): `(beer.pkg/run "files-obj")`.
 
 ## A swappable WM
 

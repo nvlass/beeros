@@ -1,0 +1,6 @@
+{:name        "files-obj"
+ :version     "0.1.0"
+ :description "The files browser written with beer.ui.objects (needs the files package)"
+ :paths       ["src"]
+ :main        files-obj.core
+ :terminal    false}

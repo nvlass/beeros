@@ -80,7 +80,8 @@
                :mode :ground :params ""
                :surf (get opts :surface 0) :present (:present opts) :keys (:keys opts)}
         st    (assoc st :cells (vec (repeat rows (blank-row st))))]
-    (atom (assoc st :in (atom {:queue [] :slots [] :task nil :repl nil
+    (atom (assoc st :history (atom {:file nil :entries []})
+                    :in (atom {:queue [] :slots [] :task nil :repl nil
                                :interrupt nil :closing? false
                                :bell (beer.mem/soft-irq)})))))
 
@@ -379,6 +380,7 @@
   "A beer.tty for the terminal: keys from read-key, text to the term."
   [t]
   {:name "term" :read-key (fn [] (read-key t)) :write! (fn [s] (write! t s))
+   :history (:history @t)
    :cols (:cols @t) :rows (:rows @t)
    :ctrl-c-key! (fn [on?] (swap! (:in @t) (fn [m] (assoc m :ctrl-c-key? on?))))})
 

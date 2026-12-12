@@ -1,7 +1,7 @@
 # Home: users, their files, their projects
 
-Status: design (2026-12-12); step 1 built (`beer.user`, `~` paths,
-`/home/beer`, login at boot). Step 10 of docs/ui.md "Order of work".
+Status: design (2026-12-12); steps 1 and 2 built (`beer.user`, `~`
+paths, `/home/beer`, login at boot, owners, `~/history`). Step 10 of docs/ui.md "Order of work".
 
 Someone sits down at beeros to write something. They need a place for
 it: their own namespaces, programs in progress, notes, their settings
@@ -140,9 +140,13 @@ already: only `installed` and `rescan!` look for tars alone. Changes:
 
 ## History
 
-`beer.lineedit/history` is an atom today, lost at reboot. With a user:
-loaded from `~/history` at login, appended on each entry (one line per
-form, newlines escaped), trimmed to `history-max` when it doubles.
+Like bash with `histappend`. Each REPL keeps its own history, loaded
+from `~/history` when it starts (or the user changes); every entry is
+appended to the file at once, a multi-line form as one line. So a new
+REPL sees everything typed so far, and REPLs already open don't see
+each other's new entries (Up in one REPL is that REPL's past). The file
+is cut to the newest `history-max` (500) when it doubles. Details:
+docs/console.md "History file".
 
 ## The home window
 
@@ -193,13 +197,25 @@ Opened at login (and from the beer menu, "Home"). A beer.ui window:
   `projects/`, `notes/welcome.txt`); `/etc/beeros.edn` has `:user
   "beer"`.
 
+## Built (step 2, 2026-12-12)
+
+- Owners: `beer.ext2/owner` (a fn → `[uid gid]`) stamps new inodes;
+  beer.user sets it to the current user's uid (gid = uid), or the new
+  user's while `make-home!` runs (`beer.user/*owner*`). `beer.fs/stat`
+  shows `:uid :gid`. `make disk` runs `scripts/disk-owners.sh`: the
+  image is the system's (0), each `/home/<login>` its user's (from
+  `/etc/users.edn`), since `mke2fs -d` copies the host's uids.
+- History: above; `beer.lineedit/history-file`, `load-history!`, per-tty
+  `:history` atoms (beer.term gives each terminal one).
+- Session start (`/etc/init.beer`) was done in step 1.
+
 ## Order of work
 
 1. (done, above) `beer.user` (users.edn, current, home, `~` in
    `beer.fs`, login!, profile merge) and `/home/beer` on the disk image;
    `:user "beer"` in `/etc/beeros.edn`.
-2. `/etc/init.beer` session start; ext2 owner stamping; history in
-   `~/history`.
+2. (done) `/etc/init.beer` session start; ext2 owner stamping; history
+   in `~/history`.
 3. Projects: directory packages in `beer.pkg`, `new!`, a ustar writer
    and `pack!`.
 4. The home window; the picker and "Switch user" in the bar WM.

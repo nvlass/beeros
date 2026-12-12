@@ -139,6 +139,7 @@ all: _check_picolibc beeros.bin
 # ── root filesystem image ─────────────────────────────────────────────────
 # rootfs/ (checked in) + pure-beerlang libs from beerlang/lib/beer → ext2.
 MKE2FS     ?= $(firstword $(wildcard /opt/homebrew/opt/e2fsprogs/sbin/mke2fs /usr/local/opt/e2fsprogs/sbin/mke2fs) mke2fs)
+DEBUGFS    ?= $(firstword $(wildcard /opt/homebrew/opt/e2fsprogs/sbin/debugfs /usr/local/opt/e2fsprogs/sbin/debugfs) debugfs)
 DISK_SIZE  ?= 16M
 DISK_IMG    = build/disk.img
 ROOTFS_STAGE = build/rootfs
@@ -180,6 +181,7 @@ $(DISK_IMG): Makefile $(shell find rootfs packages docs lib -type f) $(patsubst 
 	    $$(cd packages/$$p && ls -d assets 2>/dev/null) -C src . || exit 1; \
 	done
 	$(MKE2FS) -q -t ext2 -L beeros -d $(ROOTFS_STAGE) $@ $(DISK_SIZE)
+	DEBUGFS=$(DEBUGFS) scripts/disk-owners.sh $@ $(ROOTFS_STAGE)
 
 # make run-disk: build the rootfs image and boot with it attached
 run-disk: disk-present

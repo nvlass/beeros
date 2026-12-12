@@ -117,9 +117,10 @@ switch WMs (a "use" page) and make it switchable without editing
 the input queue, the keyboard hooks and the screen back), then
 `start!` the other, perhaps a menu item and `(beer.wm/switch! 'ns)`;
 windows don't survive (their programs could, later). Step 10, home
-(docs/home.md): step 1 done (`beer.user`, `~` paths, `/home/beer`,
-login at boot). Next: session start details (owner stamping, history in
-`~/history`), then projects (directory packages, `new!`, `pack!`), then
+(docs/home.md): steps 1-2 done (`beer.user`, `~` paths, `/home/beer`,
+login at boot, file owners, `~/history`). History appends rewrite the
+file (~20 ms at 400 lines): a real append in beer.ext2 would fix it.
+Next: projects (directory packages, `new!`, `pack!`), then
 the home window and the user picker. Bar later: the focused program's
 menus in the bar, desk accessories, desktop icons.
 

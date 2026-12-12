@@ -46,6 +46,13 @@
 (defn uid "The current user's uid (0 with nobody logged in)." []
   (or (:uid (info (current))) 0))
 
+;; Whose new files are: the current user's, or *owner*'s login while bound
+;; (make-home! for another user).
+(def ^:dynamic *owner* nil)
+
+(defn owner-ids []
+  (let [u (if *owner* (:uid (info *owner*)) (uid))] [(or u 0) (or u 0)]))
+
 ;; ── settings ──────────────────────────────────────────────────────────────
 
 (defn deep-merge
@@ -107,6 +114,7 @@
   "Create login's home and its directories, and a profile.edn if there is
   none."
   [login]
+  (binding [*owner* login]
   (let [h (home-of login)]
     (mkdirs! h)
     (doseq [d home-dirs] (mkdirs! (str h "/" d)))
@@ -114,7 +122,7 @@
       (beer.fs/spit! (str h "/profile.edn")
                      (str ";; " login "'s settings, over /etc/beeros.edn (docs/home.md)\n"
                           (pr-str {:name (or (:name (info login)) login)}) "\n")))
-    h))
+    h)))
 
 (defn add!
   "Add a user: an entry in /etc/users.edn (uid: the next one from 1000)
@@ -183,3 +191,5 @@
   nil)
 
 (reset! beer.fs/home-dir home)
+(reset! beer.ext2/owner owner-ids)
+(reset! beer.lineedit/history-file (fn [] (when (current) (path "history"))))

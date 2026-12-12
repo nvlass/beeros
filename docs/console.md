@@ -67,7 +67,7 @@ continuation prompts:
 | M-b/C-Left, M-f/C-Right | move by word (Lisp-aware: brackets and quotes break words) |
 | Backspace/C-h, Delete/C-d | delete |
 | C-k, C-u, C-w, M-d, C-y | kill to end / start / word back / word forward, yank |
-| Up/C-p, Down/C-n | history (500 entries, consecutive duplicates dropped) |
+| Up/C-p, Down/C-n | history (500 entries, consecutive duplicates dropped; saved in `~/history`, below) |
 | Tab | complete a symbol from the current ns, `beer.core` and special forms; `ns/prefix` completes in that ns; Tab again lists candidates |
 | C-l | clear screen |
 | C-c | cancel the whole form |
@@ -93,6 +93,17 @@ width is the tty's `:cols` (the term knows it; serial assumes
 Not yet: C-r search, persistent history (needs ext2 writes:
 `/var/history`). Every key redraws the whole line; redrawing only from
 the cursor would make long lines cheaper (the term draws ~8 chars/ms).
+
+**History file.** Like bash with `histappend`: each REPL (each tty: a
+terminal's tty carries its own `:history` atom, the serial one uses
+`beer.lineedit/history`) loads `~/history` when it reads its first
+form, and again when the user changes; every entry is appended to the
+file at once (a multi-line form as one line). A new REPL sees all
+entries so far, running ones keep their own. When the file reaches
+twice `history-max` lines it is cut to the newest `history-max`. With
+nobody logged in there is no file (`beer.lineedit/history-file`, set by
+beer.user). An append rewrites the file (beer.fs appends that way):
+about 20 ms per entry at 400 lines on QEMU.
 
 ## Terminal emulator (`beer.term`)
 

@@ -505,16 +505,23 @@
 (defn set-block-map! [buf o blocks]
   (loop [k 0] (when (< k 15) (u32! buf (+ o i-block (* 4 k)) (nth blocks k)) (recur (inc k)))))
 
+;; Who new inodes belong to: a fn returning [uid gid] (beer.user sets it;
+;; 0 0 is the system). Recorded only, never checked (docs/home.md).
+(defonce owner (atom (fn [] [0 0])))
+
 (defn init-inode!
-  "A fresh inode: mode, one link, empty."
+  "A fresh inode: mode, one link, empty, owned by (@owner)."
   [fs ino mode links]
   (let [t (now)
-        want (let [sb (read-superblock (:dev fs))] (u16 sb sb-want-extra-isize))]
+        want (let [sb (read-superblock (:dev fs))] (u16 sb sb-want-extra-isize))
+        [uid gid] (try (@owner) (catch e [0 0]))]
     (inode-update! fs ino
                    (fn [b o]
                      (beer.bytes/fill! b o (:inode-size fs) 0)
                      (u16! b (+ o i-mode) mode)
                      (u16! b (+ o i-links) links)
+                     (u16! b (+ o i-uid) (bit-and uid 0xFFFF))
+                     (u16! b (+ o i-gid) (bit-and gid 0xFFFF))
                      (u32! b (+ o i-atime) t) (u32! b (+ o i-ctime) t) (u32! b (+ o i-mtime) t)
                      (when (> (:inode-size fs) 128)
                        (u16! b (+ o i-extra-isize) (if (> want 0) want 32)))))))

@@ -55,6 +55,11 @@
 (defn show! "Show canvas c's surface on screen." [c] (call "show!" c))
 
 (defn close-canvas! "Close canvas c and free its surface." [c] (call "close-canvas!" c))
+(defn resize-canvas!
+  "Canvas c at a new size w x h (a fresh surface); returns the new canvas
+  map, nil if it can't be resized. Optional for a WM."
+  [c w h]
+  (call "resize-canvas!" c w h))
 
 (defn close!
   "Close window id (default: the focused one)."

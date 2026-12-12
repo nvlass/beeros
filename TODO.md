@@ -121,9 +121,11 @@ windows don't survive (their programs could, later). Step 10, home
 login at boot, file owners, `~/history`). History appends rewrite the
 file (~20 ms at 400 lines): a real append in beer.ext2 would fix it.
 Steps 3-4 done: projects (directory packages, `new!`, `pack!`), the
-home window (`beer.home`) and the user picker. Next: step 5, the "use"
-docs for users, homes and projects (most of the work ahead is docs:
-see "Documentation in three parts"), then step 11, the graphics editor.
+home window (`beer.home`) and the user picker. Next: step 11, the
+graphics editor (an Emacs prototype). Then step 5 of docs/home.md, the
+"use" docs for users, homes and projects (moved after the editor,
+2026-12-13; most of the work ahead is docs: see "Documentation in three
+parts").
 
 Menus as data (2026-12-13, the user's idea): the bar's menus (and
 Home's sections) read from EDN, `/etc/menus.edn` merged with

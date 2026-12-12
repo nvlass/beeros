@@ -282,6 +282,12 @@ the other options. It must keep this contract:
     over it too); a canvas that loses the keyboard gets
     `{:type :focus-out}`.
   - `(close! id)`, `(focus! id)`.
+  - Optional: `(resize-canvas! c w h)` → the canvas at a new size (a
+    fresh surface; nil if it can't). beer.ui uses it to refit windows
+    that took their size from their view when the theme changes (a
+    bigger font); without it they keep their size and their `:grow`
+    widgets shrink. beer.wm.classic also gives canvas windows frames of
+    the new theme's border and title height then.
 
   Everything else (`state`, frames, key bindings) is the WM's own.
 

@@ -67,8 +67,24 @@
          (reduce (fn [acc [id w]] (assoc acc id (assoc w :ui/opts (keys w))))
                  {} (:widgets st))))
 
+(defn canvas
+  "The window's canvas now (it changes when the window is resized)."
+  [win]
+  @(:canvas-ref win))
+
 (defn rect-of [win st]
-  [0 0 (:w (:canvas win)) (:h (:canvas win))])
+  (let [c (canvas win)] [0 0 (:w c) (:h c)]))
+
+(defn fit-theme!
+  "After a theme change: a window that took its size from its view (no :w
+  :h) gets its new preferred size, if the WM can resize it."
+  [win st]
+  (when (:auto-size? win)
+    (let [[pw ph] (core/pref st (:root st) (beer.ui.theme/theme))
+          c (canvas win)]
+      (when (or (not= pw (:w c)) (not= ph (:h c)))
+        (let [c2 (try (beer.wm/resize-canvas! c pw ph) (catch e nil))]
+          (when c2 (reset! (:canvas-ref win) c2)))))))
 
 (defn focus-in-place
   "When the focused widget is gone from st2: the widget now at its place
@@ -165,7 +181,8 @@
       (after-app win (run-event win st (:event ev)) app0 pending)
 
       (= t :ui/theme)
-      [(core/layout st (rect-of win st)) (assoc pending :full? true)]
+      (do (fit-theme! win st)
+          [(core/layout st (rect-of win st)) (assoc pending :full? true)])
 
       (= t :focus-out)
       (if (:on-blur win)
@@ -186,16 +203,16 @@
         (after-app win st app0 pending)))))
 
 (defn paint [win st pending]
-  (let [s (:surface (:canvas win))]
+  (let [s (:surface (canvas win))]
     (if (:full? pending)
       (core/paint! s st)
       (core/paint! s st (vec (filter (fn [id] (core/widget st id)) (:dirty pending)))))
-    (beer.wm/show! (:canvas win))))
+    (beer.wm/show! (canvas win))))
 
 (defn close-window [win]
   (swap! windows dissoc (:id win))
   (beer.ui.theme/on-change! [:ui (:id win)] nil)
-  (beer.wm/close-canvas! (:canvas win))
+  (beer.wm/close-canvas! (canvas win))
   (when (:on-closed win)
     (try ((:on-closed win)) (catch e (warn "on-closed: " (err-text e))))))
 
@@ -252,7 +269,8 @@
          c (beer.wm/canvas! (merge {:w cw :h ch :scale sc} at
                                    (select-keys opts [:title :x :y :scale :fullscreen
                                                       :frame? :layer :focus? :click-through?])))
-         win {:id (:id c) :canvas c :view view :events (:events opts)
+         win {:id (:id c) :canvas c :canvas-ref (atom c) :view view :events (:events opts)
+              :auto-size? (and (nil? (:w opts)) (nil? (:h opts)) (not (:fullscreen opts)))
               :on-close (:on-close opts) :on-blur (:on-blur opts) :on-closed (:on-closed opts)
               :state (atom nil) :watches (atom {})}
          st (core/layout (assoc st0 :tree tree :focus (:focus opts)) [0 0 (:w c) (:h c)])]

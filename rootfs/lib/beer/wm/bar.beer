@@ -30,6 +30,7 @@
 (def canvas! c/canvas!)
 (def show! c/show!)
 (def close-canvas! c/close-canvas!)
+(def resize-canvas! c/resize-canvas!)
 (def close! c/close!)
 (def focus! c/focus!)
 
@@ -226,7 +227,11 @@
    :bar/switch   (fn [app _] (spawn (fn [] (require 'beer.home) ((eval 'beer.home/picker!)))) app)
    :bar/terminal (fn [app _] (c/open! {}) app)
    :bar/run      (fn [app [_ p]] (beer.pkg/start p) app)
-   :bar/theme    (fn [app [_ t]] (beer.ui.theme/use! t) app)
+   :bar/theme    (fn [app [_ t]]
+                   (beer.ui.theme/use! t)
+                   ;; remembered in the profile, as Home's buttons do
+                   (when (beer.user/current) (try (beer.user/set-profile! [:ui :theme] t) (catch e nil)))
+                   app)
    :bar/focus    (fn [app [_ id]] (c/focus! id) app)
    :bar/close    (fn [app [_ id]] (c/close! id) app)
    :bar/tick     (fn [app _] (assoc app :time (clock (:offset app))))})

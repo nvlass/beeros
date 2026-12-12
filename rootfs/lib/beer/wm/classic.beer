@@ -196,11 +196,35 @@
            (restack!))))
      nil)))
 
+(defn refit-frame
+  "Canvas window w with the current theme's border and title height: a
+  new window surface around the same canvas when they changed (the old
+  one freed), else w."
+  [w]
+  (let [c (:canvas w) fm (frame-metrics)]
+    (if (or (nil? c) (not (:frame? w)) (:fullscreen? w)
+            (and (= (:border fm) (:border w)) (= (:tab-h fm) (:tab-h w))))
+      w
+      (let [border (:border fm) tab-h (:tab-h fm) sc (:scale c)
+            ww (+ (* 2 border) (* sc (:w c)))
+            wh (+ border tab-h border (* sc (:h c)) border)
+            ws (beer.gfx/surface ww wh)]
+        (if (nil? ws)
+          w
+          (do (beer.gfx/surface-free! (:surf w))
+              (merge w fm {:surf ws :w ww :h wh :content [border (+ border tab-h border)]
+                           :x (max 0 (min (:x w) (- (beer.gfx/width) ww)))
+                           :y (max (if (top? w) 0 (top-margin)) (min (:y w) (- (beer.gfx/height) wh)))})))))))
+
 (defn redraw-frames!
-  "Repaint every frame and the desktop (after a theme change)."
+  "Repaint every frame and the desktop (after a theme change); canvas
+  windows get frames of the new theme's size."
   []
-  (let [f (:focus @state)]
-    (doseq [w (:windows @state)] (draw-frame! w (= (:id w) f)))
+  (let [ws (vec (map refit-frame (:windows @state)))
+        f (:focus @state)]
+    (swap! state assoc :windows ws)
+    (doseq [w ws] (draw-frame! w (= (:id w) f)))
+    (doseq [w ws] (when (:canvas w) (show! (:canvas w))))
     (restack!)))
 
 (defn next-window! []
@@ -276,6 +300,39 @@
   (beer.gfx/surface-free! (:surface c))
   nil)
 
+(defn resize-canvas!
+  "Give canvas c a new size, cw x ch: a fresh (blank) surface, the window
+  and its frame resized in place (kept on screen); the old surface is
+  freed. Returns the new canvas map, or nil for a full-screen canvas."
+  [c cw ch]
+  (let [w (window (:id c))]
+    (when (and w (not (:fullscreen? w)))
+      (let [fm (frame-metrics)
+            border (:border fm) tab-h (:tab-h fm) scale (:scale c)
+            [ww wh ox oy] (if (:frame? w)
+                            [(+ (* 2 border) (* scale cw)) (+ border tab-h border (* scale ch) border)
+                             border (+ border tab-h border)]
+                            [(* scale cw) (* scale ch) 0 0])
+            sw (beer.gfx/width) sh (beer.gfx/height)
+            ymin (if (top? w) 0 (top-margin))
+            ws (beer.gfx/surface ww wh)
+            us (beer.gfx/surface cw ch)]
+        (when (or (nil? ws) (nil? us))
+          (when ws (beer.gfx/surface-free! ws))
+          (when us (beer.gfx/surface-free! us))
+          (throw (ex-info "wm: no free surface" {:reason :no-surface})))
+        (let [c2 (assoc c :surface us :w cw :h ch)
+              w2 (merge w fm {:surf ws :w ww :h wh :canvas c2 :content [ox oy]
+                              :x (max 0 (min (:x w) (- sw ww)))
+                              :y (max ymin (min (:y w) (- sh wh)))})]
+          (swap! state (fn [st] (assoc st :windows (vec (map (fn [x] (if (= (:id x) (:id w)) w2 x))
+                                                             (:windows st))))))
+          (beer.gfx/surface-free! (:surf w))
+          (beer.gfx/surface-free! (:surface c))
+          (draw-frame! w2 (= (:id w2) (:focus @state)))
+          (restack!)
+          c2)))))
+
 (defn canvas!
   "A window you draw in. Returns {:id :surface :w :h :scale :events}: draw
   on :surface (a beer.gfx surface, w x h; fill-rect-on!, blit-pixels!,
@@ -318,6 +375,7 @@
            win (merge fm {:id n :surf ws :x x :y y :w w :h h :title (get opts :title (str "canvas " n))
                           :keys events :canvas c :content [ox oy] :frame? (not (or full? bare?))
                           :layer (:layer opts) :click-through? (:click-through? opts)
+                          :fullscreen? full?
                           :owner (current-task)})]
        (swap! state (fn [st] (assoc st :next (inc n) :windows (stacked (conj (:windows st) win)))))
        (if (= false (:focus? opts)) (restack!) (focus! n))

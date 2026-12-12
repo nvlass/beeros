@@ -2,7 +2,8 @@
 
 Status: steps 1-4 built (2026-12-12/13: `beer.user`, `~` paths,
 `/home/beer`, login at boot, owners, `~/history`, projects, the home
-window and the user picker); step 5, the "use" docs, open. Step 10 of docs/ui.md "Order of work".
+window and the user picker); step 5, the "use" docs, comes after the
+editor prototype (docs/ui.md step 11). Step 10 of docs/ui.md "Order of work".
 
 Someone sits down at beeros to write something. They need a place for
 it: their own namespaces, programs in progress, notes, their settings
@@ -273,7 +274,7 @@ a different WM in their profile starts at the next boot.
    writer and `pack!`.
 4. (done) The home window; the picker and "Switch user" in the bar WM.
 5. The "use" docs for all of it (TODO.md "Documentation in three
-   parts").
+   parts"), after the editor prototype.
 
 ## Open questions
 

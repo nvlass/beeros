@@ -160,7 +160,7 @@
    [:row {:id :main :padding 0 :grow 1}
     [:column {:id :left :padding 0 :grow 1}
      [:label {:id :p-title :text "Projects"}]
-     [:list {:id :projects :key [:p (:n app)] :items (:projects app) :bind [:psel] :cols 30 :rows 6
+     [:list {:id :projects :key [:p (:n app)] :items (:projects app) :bind [:psel] :cols 30 :rows 6 :grow 1
              :on-activate [:home/run]}]
      [:row {:id :p-buttons :padding 0}
       [:button {:id :run :label "Run" :on-click [:home/run] :disabled? (nil? (:psel app))}]
@@ -169,10 +169,11 @@
       [:label {:id :p-gap :grow 1}]
       [:button {:id :new-project :label "New..." :on-click [:home/new-project]}]]
      [:label {:id :r-title :text "Recent"}]
-     [:list {:id :recent :key [:r (:n app)] :items (:recent app) :cols 30 :rows 6 :on-activate [:home/open]}]]
+     [:list {:id :recent :key [:r (:n app)] :items (:recent app) :cols 30 :rows 6 :grow 1
+             :on-activate [:home/open]}]]
     [:column {:id :right :padding 0 :grow 1}
      [:label {:id :n-title :text "Notes"}]
-     [:list {:id :notes :key [:n (:n app)] :items (:notes app) :bind [:nsel] :cols 30 :rows 6
+     [:list {:id :notes :key [:n (:n app)] :items (:notes app) :bind [:nsel] :cols 30 :rows 6 :grow 1
              :on-activate [:home/open]}]
      [:row {:id :n-buttons :padding 0}
       [:button {:id :open-note :label "Open" :on-click [:home/open-note] :disabled? (nil? (:nsel app))}]

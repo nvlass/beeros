@@ -90,8 +90,8 @@ Step 3: `beer.ui` (`window!`, view fns, `reg-event`/`reg-sub`, `watch`,
 list, menus and popups, dialogs (`dialog!`, `ask`), the `bevel` theme
 (painters). Left from step 4: a general `:scroll` container (needs
 clipping or off-screen painting). Step 5: `beer.ui.objects` (handles,
-setters, listeners as a beer.ui app) and `files-obj`. Step 6: fonts. Next:
-step 7, `beer.search`.
+setters, listeners as a beer.ui app) and `files-obj`. Step 6: fonts. Step 7: `beer.search` (docs/ui.md
+"Search"). Next: step 8, the graphical help window.
 
 - A widget library as a package (`beer.ui`?): buttons, lists, text
   fields, layout, drawing on a canvas surface and turning its `:events`

@@ -1,0 +1,225 @@
+;; beer.search — one search over what beeros knows: public names and their
+;; docstrings, namespaces (loaded or not), packages, /bin commands, and
+;; the pages in /share/doc. beer.help and the WMs' search boxes use it.
+;;
+;;   (beer.search/search "mount")                  ; best first, at most 50
+;;   (beer.search/search "tcp send" {:kinds #{:name} :limit 10})
+;;   (beer.search/refresh!)                        ; rebuild everything
+;;   (beer.search/register-source! :windows {:entries f :stamp g})
+;;
+;; A result is {:kind :title :summary :target :score}: :kind is :name
+;; :ns :package :command or :doc; :target is what to open, as in
+;; beer.help's browser: [:name ns nm] [:ns ns] [:load ns] (not loaded
+;; yet) [:package name] [:command name] [:doc file line]. A doc page's
+;; :summary is its first line that matches, :target has that line.
+;;
+;; Every word of the query must occur (any case) in the title or the
+;; text (docstring, description, page). Whole-name matches rank first,
+;; then prefixes, then title matches, then text-only ones.
+
+(ns beer.search
+  (:require [beer.string :as s]))
+
+(def doc-dir "/share/doc")
+
+(defn first-line [d] (when d (first (s/split d "\n"))))
+
+;; ── sources ───────────────────────────────────────────────────────────────
+
+(defn public-names
+  "Public names (strings) of namespace ns."
+  [ns]
+  (try (filter (fn [n] (not (s/starts-with? n "__"))) (map str (ns-publics (symbol (str ns)))))
+       (catch e [])))
+
+(defn loaded
+  "Sorted names of the namespaces that have public names."
+  []
+  (sort (filter (fn [n] (not (empty? (public-names n)))) (map str (all-ns)))))
+
+(defn beer-files
+  "Paths of the .beer files under dir (recursively), relative to it."
+  [dir]
+  (let [entries (try (beer.fs/ls dir) (catch e []))]
+    (mapcat (fn [e]
+              (let [p (str dir e)
+                    t (try (:type (beer.fs/stat p)) (catch e nil))]
+                (cond (= t :dir) (map (fn [r] (str e "/" r)) (beer-files (str p "/")))
+                      (s/ends-with? e ".beer") [e]
+                      :else [])))
+            entries)))
+
+(defn available
+  "Namespaces with a file on *load-path* (/lib/, package tars) that aren't
+  loaded yet."
+  []
+  (let [have (set (loaded))]
+    (sort (distinct
+           (filter (fn [n] (not (contains? have n)))
+                   (mapcat (fn [dir]
+                             (map (fn [f] (s/replace (s/replace (subs f 0 (- (count f) 5)) "/" ".") "_" "-"))
+                                  (beer-files dir)))
+                           beer.core/*load-path*))))))
+
+(defn name-entries []
+  (mapcat (fn [ns]
+            (map (fn [nm]
+                   (let [d (:doc (try (meta (symbol (str ns "/" nm))) (catch e nil)))]
+                     {:kind :name :title (str ns "/" nm) :summary (first-line d) :text d
+                      :target [:name ns nm]}))
+                 (public-names ns)))
+          (loaded)))
+
+(defn names-stamp []
+  (reduce + 0 (map (fn [ns] (count (public-names ns))) (loaded))))
+
+(defn ns-entries []
+  (concat (map (fn [n] {:kind :ns :title n :summary (str (count (public-names n)) " public names")
+                        :target [:ns n]})
+               (loaded))
+          (map (fn [n] {:kind :ns :title n :summary "not loaded yet" :target [:load n]})
+               (available))))
+
+(defn package-entries []
+  (map (fn [kv]
+         (let [nm (first kv) info (second kv)]
+           {:kind :package :title nm :summary (:description info) :text (:description info)
+            :target [:package nm]}))
+       (try (beer.pkg/installed) (catch e {}))))
+
+(defn bin-dirs [] (try @beer.pkg/bin-path (catch e ["/bin"])))
+
+(defn command-entries []
+  (mapcat (fn [dir]
+            (map (fn [f]
+                   (let [nm (subs f 0 (- (count f) 5))
+                         head (try (first-line (beer.fs/slurp (str dir "/" f))) (catch e nil))
+                         d (when (and head (s/starts-with? head ";;")) (s/trim (subs head 2)))
+                         d (if (and d (s/includes? d " — ")) (s/join " — " (rest (s/split d " — "))) d)]
+                     {:kind :command :title nm :summary d :text d :target [:command nm]}))
+                 (filter (fn [f] (s/ends-with? f ".beer")) (try (beer.fs/ls dir) (catch e [])))))
+          (bin-dirs)))
+
+(defn doc-pages "Names of the pages in /share/doc." []
+  (try (sort (filter (fn [f] (s/ends-with? f ".md")) (beer.fs/ls doc-dir))) (catch e [])))
+
+(defn doc-entries []
+  (map (fn [f]
+         (let [text (try (beer.fs/slurp (str doc-dir "/" f)) (catch e ""))
+               h (first (filter (fn [l] (s/starts-with? l "# ")) (s/split text "\n")))]
+           {:kind :doc :title f :summary (when h (subs h 2)) :text text :target [:doc f]}))
+       (doc-pages)))
+
+;; A source is {:entries (fn [] entries) :stamp (fn [] x)}: its entries
+;; are rebuilt when :stamp returns something new (cheap to compute).
+(defonce sources (atom {}))
+
+(defn register-source!
+  "Add (or replace, or with nil remove) source k: {:entries f :stamp g},
+  f returning maps with :kind :title :target and optionally :summary
+  :text; g a cheap value that changes when the entries would."
+  [k src]
+  (swap! sources (fn [m] (if src (assoc m k src) (dissoc m k))))
+  k)
+
+(register-source! :name    {:entries name-entries :stamp names-stamp})
+(register-source! :ns      {:entries ns-entries
+                            :stamp (fn [] [(count (all-ns)) (count beer.core/*load-path*)])})
+(register-source! :package {:entries package-entries :stamp (fn [] (try (vec (beer.pkg/tars)) (catch e nil)))})
+(register-source! :command {:entries command-entries
+                            :stamp (fn [] (vec (map (fn [d] (try (beer.fs/ls d) (catch e nil))) (bin-dirs))))})
+(register-source! :doc     {:entries doc-entries :stamp doc-pages})
+
+;; ── the index ─────────────────────────────────────────────────────────────
+
+(defonce cache (atom {}))          ; k -> {:stamp x :checked ns :entries [prepared]}
+
+(def recheck-ns 5000000000)        ; stamps are looked at most every 5 s
+
+(defn short-name "The part after / (names), or the whole title." [t]
+  (let [p (s/split t "/")]
+    (if (and (> (count p) 1) (not= (first p) "")) (s/join "/" (rest p)) t)))
+
+(defn prepare
+  "e with lower-case :lt (title), :ls (its short name: after the / of a
+  name, the last segment of a namespace) and :lx (text) to match on."
+  [e]
+  (let [lt (s/lower-case (:title e))]
+    (assoc e :lt lt
+             :ls (if (= (:kind e) :ns) (last (s/split lt ".")) (short-name lt))
+             :lx (when (:text e) (s/lower-case (:text e))))))
+
+(defn entries
+  "The prepared entries of source k, rebuilt if its stamp changed."
+  [k]
+  (let [src (get @sources k)
+        c (get @cache k)
+        now (nano-time)]
+    (if (and c (< (- now (:checked c)) recheck-ns))
+      (:entries c)
+      (let [st ((:stamp src))]
+        (if (and c (= st (:stamp c)))
+          (do (swap! cache assoc-in [k :checked] now) (:entries c))
+          (let [es (vec (map prepare ((:entries src))))]
+            (swap! cache assoc k {:stamp st :checked now :entries es})
+            es))))))
+
+(defn refresh!
+  "Forget the index; the next search rebuilds it. (Sources are checked
+  for changes at most every 5 s; this is for at once.)"
+  []
+  (reset! cache {})
+  nil)
+
+;; ── searching ─────────────────────────────────────────────────────────────
+
+(defn words [q] (filter (fn [w] (not (empty? w))) (s/split (s/lower-case (s/trim q)) " ")))
+
+(def kind-bonus {:command 40 :package 40 :ns 20 :name 10 :doc 0})
+
+(defn score
+  "How well entry e matches the query q (lower case) of words ws; nil if
+  a word is missing."
+  [e q ws]
+  (let [t (:lt e) sn (:ls e) x (:lx e)]
+    (when (every? (fn [w] (or (s/includes? t w) (and x (s/includes? x w)))) ws)
+      (+ (get kind-bonus (:kind e) 0)
+         (cond (or (= t q) (= sn q)) 1000
+               (s/starts-with? sn q) 600
+               (s/starts-with? t q) 500
+               (s/includes? t q) 400
+               (every? (fn [w] (s/includes? t w)) ws) 300
+               :else 0)))))
+
+(defn doc-hit
+  "A doc entry with :summary the first line of its text containing every
+  word (else the first word) and that line number in :target."
+  [e ws]
+  (let [ls (s/split (:text e) "\n")
+        n (count ls)
+        find (fn [ok?] (loop [i 0] (cond (>= i n) nil (ok? (s/lower-case (nth ls i))) i :else (recur (inc i)))))
+        i (or (find (fn [l] (every? (fn [w] (s/includes? l w)) ws)))
+              (find (fn [l] (s/includes? l (first ws)))))]
+    (if i
+      (assoc e :summary (s/trim (nth ls i)) :target [:doc (:title e) i])
+      e)))
+
+(defn search
+  "Entries matching query q, best first. Options: :kinds (a set; default
+  all sources), :limit (50)."
+  ([q] (search q {}))
+  ([q opts]
+   (let [ws (words q)
+         ql (s/join " " ws)
+         ks (or (:kinds opts) (set (keys @sources)))
+         lim (get opts :limit 50)]
+     (if (empty? ws)
+       []
+       (let [hits (mapcat (fn [k]
+                            (mapcat (fn [e] (let [sc (score e ql ws)] (if sc [(assoc e :score sc)] [])))
+                                    (entries k)))
+                          (filter (fn [k] (contains? ks k)) (keys @sources)))
+             best (take lim (sort-by (fn [e] (- (count (:title e)) (* 1000 (:score e)))) hits))]
+         (vec (map (fn [e] (let [e (if (= (:kind e) :doc) (doc-hit e ws) e)]
+                             (dissoc e :lt :ls :lx :text)))
+                   best)))))))

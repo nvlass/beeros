@@ -4,16 +4,18 @@
 ;; At a REPL:
 ;;   (beer.help/describe 'beer.fs/ls)     ; a name: doc, kind, value
 ;;   (beer.help/apropos "mount")          ; names (and docstrings) matching
+;;   (beer.search/search "mount")         ; names, packages, commands, pages
 ;;   (beer.help/namespaces)               ; what is loaded
 ;;   (beer.help/available)                ; what could be (require 'x)
 ;;   (beer.help/browse)                   ; the browser, on any tty
 ;; In the window manager F1 (or Ctrl-Alt-H) opens the browser in a window.
 ;;
 ;; Browser keys: n/p or arrows move, RET follows, DEL or l goes back,
-;; / searches, g goes home, SPC/b page, q quits.
+;; / searches (beer.search: names, docstrings, namespaces, packages,
+;; commands, pages), g goes home, SPC/b page, q quits.
 
 (ns beer.help
-  (:require [beer.string :as s]))
+  (:require [beer.string :as s] [beer.search]))
 
 (def doc-dir "/share/doc")
 
@@ -71,46 +73,20 @@
 
 (defn apropos
   "[ns/name first-doc-line] for every public name, or docstring, that
-  contains pat (case-insensitive)."
+  contains every word of pat (any case), best matches first."
   [pat]
-  (let [p (s/lower-case pat)]
-    (mapcat (fn [ns]
-              (keep (fn [nm]
-                      (let [full (str ns "/" nm)]
-                        (if (s/includes? (s/lower-case full) p)
-                          [full (first-line (:doc (lookup* ns nm)))]
-                          (let [d (:doc (lookup* ns nm))]
-                            (when (and d (s/includes? (s/lower-case d) p))
-                              [full (first-line d)])))))
-                    (publics ns)))
-            (namespaces))))
-
-(defn beer-files
-  "Paths of the .beer files under dir (recursively), relative to it."
-  [dir]
-  (let [entries (try (beer.fs/ls dir) (catch e []))]
-    (mapcat (fn [e]
-              (let [p (str dir e)
-                    t (try (:type (beer.fs/stat p)) (catch e nil))]
-                (cond (= t :dir) (map (fn [r] (str e "/" r)) (beer-files (str p "/")))
-                      (s/ends-with? e ".beer") [e]
-                      :else [])))
-            entries)))
+  (map (fn [e] [(:title e) (:summary e)])
+       (beer.search/search pat {:kinds #{:name} :limit 100000})))
 
 (defn available
   "Namespaces with a file on *load-path* (/lib/, package tars) that aren't
   loaded yet."
   []
-  (let [loaded (set (namespaces))]
-    (sort (distinct
-           (filter (fn [n] (not (contains? loaded n)))
-                   (mapcat (fn [dir]
-                             (map (fn [f] (s/replace (s/replace (subs f 0 (- (count f) 5)) "/" ".") "_" "-"))
-                                  (beer-files dir)))
-                           beer.core/*load-path*))))))
+  (beer.search/available))
 
-(defn doc-pages "Names of the pages in /share/doc." []
-  (try (sort (filter (fn [f] (s/ends-with? f ".md")) (beer.fs/ls doc-dir))) (catch e [])))
+(defn doc-pages "Names of the pages in /share/doc." [] (beer.search/doc-pages))
+
+(def kind-labels {:name "name" :ns "ns  " :package "pkg " :command "cmd " :doc "page"})
 
 (defn describe
   "Print what there is to know about a name."
@@ -161,7 +137,7 @@
                            (map (fn [n] [(str "  " n) [:load n]]) (available))
                            [["" nil] ["Pages:" nil]]
                            (map (fn [f] [(str "  " f) [:doc f]]) (doc-pages))
-                           [["" nil] ["/ searches names and docstrings; q quits." nil]]))}
+                           [["" nil] ["/ searches names, docstrings, packages, commands and pages; q quits." nil]]))}
       (= k :load)
       (let [ns (second target)]
         (try (require (symbol ns))
@@ -191,16 +167,39 @@
                              [["" nil] [(str "in namespace " ns) [:ns ns]]]))})
       (= k :doc)
       (let [f (second target)
-            text (try (beer.fs/slurp (str doc-dir "/" f)) (catch e "(cannot read)"))]
+            text (try (beer.fs/slurp (str doc-dir "/" f)) (catch e "(cannot read)"))
+            chunks (vec (map (fn [l] (let [ts (backticked l)]
+                                       (vec (map (fn [x] [x (first ts)]) (wrap l w)))))
+                             (s/split text "\n")))
+            at (get target 2)]
         {:title f
-         :lines (vec (mapcat (fn [l] (let [ts (backticked l) ws (wrap l w)]
-                                       (map (fn [x] [x (first ts)]) ws)))
-                             (s/split text "\n")))})
+         :lines (vec (apply concat chunks))
+         :sel (when at (reduce + 0 (map count (take at chunks))))})
+      (= k :package)
+      (let [nm (second target) info (get (beer.pkg/installed) nm)]
+        {:title (str "package " nm)
+         :lines (vec (concat (map (fn [l] [l nil]) (wrap (or (:description info) "(no description)") w))
+                             [["" nil]
+                              [(str "version " (or (:version info) "?")) nil]
+                              [(str "file " (:path info)) nil]
+                              ["" nil]
+                              [(str "Run it: (beer.pkg/start \"" nm "\")") nil]]
+                             (when (:main info)
+                               [[(str "Its main namespace: " (:main info)) [:load (str (:main info))]]])))})
+      (= k :command)
+      (let [nm (second target)
+            p (first (filter beer.fs/exists?
+                             (map (fn [d] (str d "/" nm ".beer")) (beer.search/bin-dirs))))]
+        {:title (str "command " nm)
+         :lines (vec (concat [[(str "Run it: (beer.pkg/exec \"" nm "\")") nil] ["" nil]]
+                             (map (fn [l] [l nil])
+                                  (wrap (if p (beer.fs/slurp p) "(not found)") w))))})
       (= k :search)
-      (let [pat (second target) hits (apropos pat)]
+      (let [pat (second target) hits (beer.search/search pat {:limit 200})]
         {:title (str "search: " pat "  (" (count hits) ")")
-         :lines (vec (map (fn [[full d]] (let [[ns nm] (split-name full)]
-                                           [(str "  " full (if d (str "  - " d) "")) [:name ns nm]]))
+         :lines (vec (map (fn [e] [(str " " (get kind-labels (:kind e) "    ") " " (:title e)
+                                        (if (:summary e) (str "  - " (:summary e)) ""))
+                                   (:target e)])
                           hits))})
       :else {:title "?" :lines []})))
 
@@ -257,7 +256,7 @@
              n (count (:lines pg))
              first-link (or (first (filter (fn [i] (second (nth (:lines pg) i))) (range n))) 0)]
          (let [result
-               (loop [st {:page pg :sel (or sel first-link) :top 0} old old]
+               (loop [st {:page pg :sel (or sel (:sel pg) first-link) :top 0} old old]
                  (let [h (- rows 2)
                        st (assoc st :top (cond (< (:sel st) (:top st)) (:sel st)
                                                (>= (:sel st) (+ (:top st) h)) (- (:sel st) (dec h))

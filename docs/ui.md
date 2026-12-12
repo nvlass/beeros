@@ -538,8 +538,8 @@ differs): `(beer.pkg/run "files-obj")`.
 
 Next (planned 2026-12-12), each feeding the following:
 
-7. `beer.search`: one index over names and docstrings (beerlang's
-   `docs_register` data too), packages and `/share/doc` pages.
+7. `beer.search` (done, below): one index over names and docstrings
+   (natives' too), namespaces, packages, commands and `/share/doc` pages.
 8. A graphical help window (a beer.ui app: search field, results, the
    doc), next to the terminal `beer.help/browse`.
 9. A second WM: a top bar with a search field (help, packages, files),
@@ -576,6 +576,39 @@ FRP-flavoured part. Worth reading before building:
   machines: *presentations*, output that remembers the object it shows,
   so anything printed can be clicked and acted on. A natural fit for a
   REPL-centred OS, later, on top of either library.
+
+## Search (`beer.search`, built 2026-12-12)
+
+`/lib/beer/search.beer`. One ranked search over everything the help
+browser knows, for help windows and WM search boxes:
+
+```clojure
+(beer.search/search "tcp send")                 ; best first, at most 50
+(beer.search/search "font" {:kinds #{:name :ns} :limit 10})
+;; => [{:kind :ns :title "beer.font" :summary "27 public names"
+;;      :target [:ns "beer.font"] :score 1020} ...]
+```
+
+- **Sources:** `:name` (public names of loaded namespaces, with
+  docstrings), `:ns` (loaded, and on `*load-path*` but not loaded:
+  target `[:load ns]`), `:package` (`beer.pkg/installed`, description),
+  `:command` (`/bin/*.beer`, first comment line), `:doc` (`/share/doc`
+  pages; a hit gives the first matching line and `[:doc file line]`).
+  `register-source!` adds more (`{:entries f :stamp g}`): open windows,
+  files, settings.
+- **Index:** per source, built on first use (about 1.5 s in QEMU, 1300
+  names), kept while the source's `:stamp` is the same; stamps are
+  looked at at most every 5 s, so a new `def` shows up within 5 s
+  (`refresh!` for at once).
+- **Matching:** every word of the query in the title or the text, any
+  case. Rank: whole name (the part after `/`, a namespace's last
+  segment) 1000, prefix 600/500, title contains the query 400, all
+  words in the title 300, text only 0; plus a little by kind (commands
+  and packages first) and shorter titles first. About 40 ms a search
+  (QEMU), 100 ms for a one-letter query.
+- **Targets** are beer.help's: its browser's `/` searches every source
+  and opens packages, commands and doc pages at the line;
+  `beer.help/apropos` is the `:name` part of it.
 
 ## Open questions
 

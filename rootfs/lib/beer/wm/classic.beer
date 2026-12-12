@@ -239,20 +239,24 @@
 
 (defn pointer-moved!
   "Pointer moves go to the focused canvas, and to a :click-through? one
-  (a bar) under the pointer, so it can show what the pointer is on; it
-  hears when the pointer leaves."
+  (a bar) under the pointer, so it can show what the pointer is on. Both
+  hear when the pointer leaves them (a move to -1, -1), so nothing stays
+  lit."
   []
   (let [w (focused)
         [px py] (:pointer @state)
         u (window-at px py)
         u (when (and u (:click-through? u) (:canvas u) (not= u w)) u)
-        h (window (:hover @state))]
-    (when (and w (:canvas w) (not (:drag @state)) (canvas-under-pointer? w))
-      (canvas-event! w {:type :pointer}))
+        h (window (:hover @state))
+        in? (and w (:canvas w) (not (:drag @state)) (canvas-under-pointer? w))
+        left (window (:inside @state))]
+    (when in? (canvas-event! w {:type :pointer}))
+    (when (and left (:canvas left) (not (and in? (= (:id left) (:id w)))) (not= (:id left) (:id u)))
+      (offer! (:keys left) {:type :pointer :x -1 :y -1}))
     (when (and h (not= (:id h) (:id u)) (not= h w))
       (offer! (:keys h) {:type :pointer :x -1 :y -1}))
     (when u (canvas-event! u {:type :pointer}))
-    (swap! state assoc :hover (when u (:id u)))))
+    (swap! state assoc :hover (when u (:id u)) :inside (when in? (:id w)))))
 
 (defn show!
   "Show what was drawn on canvas c's surface (scaled), now."

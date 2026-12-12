@@ -69,6 +69,7 @@
                             [w [[:drop/choose (nth items i)]]]
                             [w []]))]
        (cond (or (= t :move) (= t :enter)) [(assoc w :sel row) []]
+             (= t :leave) [(assoc w :sel nil) []]
              (= t :click) (choose row)
              (not= t :key-down) [w nil]
              (= k :down) [(assoc w :sel (step-sel items (:sel w) 1)) []]
@@ -238,7 +239,8 @@
                  :paint
                  (fn [surf w r vis theme]
                    (let [[x y rw rh] r hi? (or (:open? w) (contains? vis :hover) (contains? vis :pressed))]
-                     (when hi? (beer.gfx/fill-rect-on! surf x y rw (dec rh) (core/col theme :selection)))
+                     ;; the background either way: repainted alone, it must cover the old highlight
+                     (beer.gfx/fill-rect-on! surf x y rw (dec rh) (core/col theme (if hi? :selection :panel-bg)))
                      (core/centered-text! surf w r (get w :label "")
                                           (core/col theme (if hi? :selection-fg :fg)) theme)))})
 

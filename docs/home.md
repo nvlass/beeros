@@ -1,0 +1,197 @@
+# Home: users, their files, their projects
+
+Status: design (2026-12-12). Nothing built yet. Step 10 of docs/ui.md
+"Order of work".
+
+Someone sits down at beeros to write something. They need a place for
+it: their own namespaces, programs in progress, notes, their settings
+and history. Sometimes it's more than one person on the same machine,
+a family computer or a classroom one, taking turns.
+
+## Decisions
+
+- **`/home/<name>`.** The layout is Unix already (`/bin /etc /lib
+  /share /var`); `/home` is where people will look.
+- **Users are profiles, not security.** Logging in says who you are: it
+  picks your home, settings, init file and history. Nothing stops one
+  user reading another's files. That is the Lisp Machine's model (you
+  logged in to load your init file and find your files) and the right
+  weight for a shared teaching machine. ext2 records an owner on every
+  inode, so files are stamped with the user's id now, and permissions
+  can be enforced later if networking makes it matter.
+- **Both ways in:** `:user "beer"` in `/etc/beeros.edn` logs that user
+  in at boot; without it, the WM asks who you are (a picker). "Switch
+  user" in the beer menu either way.
+- **The disk ships one user, `beer`,** with `/home/beer` set up, and
+  logs it in at boot.
+
+## A home
+
+```
+/home/beer/
+  profile.edn     settings, layered over /etc/beeros.edn
+  init.beer       run when you log in, after /etc/init.beer
+  src/            your namespaces, on *load-path*: (require 'my.tools)
+  projects/<p>/   programs in progress: beer.edn + src/, a package as a
+                  directory, runnable as is; packed into /pkg/<p>.tar to
+                  install it for everyone
+  notes/          text files for the editor
+  history         REPL history, one form per entry
+  desktop.edn     later: what the desktop shows (GEM-style icons)
+```
+
+Only `profile.edn` and the directories are made for a new user; the
+rest appears when used.
+
+### profile.edn
+
+The keys of `/etc/beeros.edn` that are about a person, merged over it
+(maps merge one level deep: `{:ui {:theme ...}}` keeps the system's
+other `:ui` keys):
+
+```clojure
+{:name     "Nikos"                       ; shown in the bar and the picker
+ :ui       {:theme beer.themes.paper}
+ :console  {:wm {:clock-offset 120}}     ; minutes from UTC
+ :keyboard {:layout :us}}
+```
+
+System keys (`:net`, `:reload`, `:hostname`) stay the system's. Some
+settings only take effect when the session starts (the WM), others at
+once (`:ui :theme`, through `beer.ui.theme/use!`).
+
+## Users (`beer.user`)
+
+`/lib/beer/user.beer`. Who exists is `/etc/users.edn`:
+
+```clojure
+{"beer"  {:uid 1000 :name "beer"}
+ "nikos" {:uid 1001 :name "Nikos"}}
+```
+
+(home is `/home/<login>` unless `:home` says otherwise; uid 0 is the
+system.)
+
+```clojure
+(beer.user/current)        ; => "beer", or nil (the system)
+(beer.user/home)           ; => "/home/beer/"
+(beer.user/path "notes")   ; => "/home/beer/notes"; ~ in paths, see below
+(beer.user/users)          ; => the map in /etc/users.edn
+(beer.user/add! "nikos" {:name "Nikos"})   ; users.edn + /home/nikos
+(beer.user/login! "nikos") ; end this session, start nikos's
+(beer.user/profile)        ; /etc/beeros.edn merged with the profile
+```
+
+- **One session at a time** on the screen. A session is: the user, the
+  merged config, `*load-path*` with `~/src/`, the WM and its windows,
+  the history. `*load-path*` is global in beerlang, which fits: one
+  person at the keyboard. Switching user closes the session's windows
+  (asking first if a window says it has unsaved work, later) and starts
+  the next.
+- **The serial REPL is the system's:** no user, `/` as home. It is the
+  maintenance console; `(beer.user/login! ...)` there only changes the
+  screen session.
+- **`~`** in `beer.fs` paths means the current user's home (`beer.fs`
+  expands a leading `~/`; with no user, `/`). Programs that store
+  things per person write under `~`.
+- **Ownership:** while a user is logged in, `beer.ext2` stamps new
+  inodes with their uid (and gid = uid). `beer.fs/stat` shows it. No
+  checks.
+
+## Session start
+
+`/etc/init.beer` today: config, `/srv`, reloads, network, then the WM
+(or a full-screen terminal) with a REPL in it. With users:
+
+1. Read `/etc/beeros.edn` (system part: `/srv`, `:reload`, network) as
+   now.
+2. `:user` set → `beer.user/login!` it; else the WM starts with no user
+   and shows the picker (a beer.ui window: one button per user, "New
+   user..."). The serial REPL never waits for it.
+3. `login!`: set the current user, merge the profile, put `~/src/` on
+   `*load-path*` (ahead of `/lib/`? after: a user can't shadow system
+   namespaces by accident; `:shadow true` in the profile to allow it),
+   add `~/projects/` to the package path, load `~/history` into the
+   line editor, apply `:ui`, then run `~/init.beer` (errors printed,
+   not fatal), then open the home window.
+
+## Projects: packages as directories
+
+`beer.pkg` runs a package from its tar (`/pkg/files.tar`). `beer.fs`
+reads directories and tars alike, so `run` works on a directory
+already: only `installed` and `rescan!` look for tars alone. Changes:
+
+- **The package path** becomes `/pkg` plus `~/projects`; in
+  `~/projects` every directory with a `beer.edn` is a package, and its
+  directory goes on `*load-path*` (its `:paths`, e.g. `src/`). A
+  project with the same name as an installed package wins while you
+  work on it (the bar's Programs menu marks it).
+- **`(beer.pkg/new! "game")`** makes `~/projects/game/` with a
+  `beer.edn` (`:name :version :description :main game.core :paths
+  ["src"]`), `src/game/core.beer` with a `-main` that opens a window
+  saying hello, and a `README`.
+- **`(beer.pkg/pack! "game")`** writes `/pkg/game.tar` from the
+  project (and `rescan!`s): everyone on the machine gets it. Needs a
+  ustar writer in `beer.ustar` (beerlang's `beer.tar/create` writes
+  through POSIX files, which beeros doesn't have).
+- Reloading while working: `(beer.reload/ns! 'game.core)`, and the
+  editor's `C-c C-k`, as for system namespaces.
+
+## History
+
+`beer.lineedit/history` is an atom today, lost at reboot. With a user:
+loaded from `~/history` at login, appended on each entry (one line per
+form, newlines escaped), trimmed to `history-max` when it doubles.
+
+## The home window
+
+Opened at login (and from the beer menu, "Home"). A beer.ui window:
+
+```
+┌ beer ─────────────────────────────────────────────────────────────┐
+│ Projects                 [New]  │ Recent                          │
+│  game       Run  Edit  Pack     │  ~/notes/todo.txt               │
+│  tools      Run  Edit  Pack     │  ~/projects/game/src/game/...   │
+│                                 │                                 │
+│ Notes                    [New]  │ Programs                        │
+│  todo.txt                       │  beermacs  bounce  files  hello │
+│  ideas.txt                      │                                 │
+│                                                                   │
+│ [REPL]  [Help]  [Files]  [Settings]          logged in as beer    │
+└───────────────────────────────────────────────────────────────────┘
+```
+
+- **Run** is `beer.pkg/start` on the project; **Edit** opens its main
+  file in the editor (beermacs today); **Pack** is `pack!`.
+- **Recent**: files opened by the editor and the files browser
+  (`~/recent.edn`, the last 20).
+- **Settings**: a small form over `profile.edn` (theme, clock offset,
+  keyboard), saved with `spit`.
+- Later, the editor shows the same as a `*home*` buffer, and the
+  desktop shows `desktop.edn`'s icons.
+
+## Order of work
+
+1. `beer.user` (users.edn, current, home, `~` in `beer.fs`, login!,
+   profile merge) and `/home/beer` on the disk image; `:user "beer"` in
+   `/etc/beeros.edn`.
+2. `/etc/init.beer` session start; ext2 owner stamping; history in
+   `~/history`.
+3. Projects: directory packages in `beer.pkg`, `new!`, a ustar writer
+   and `pack!`.
+4. The home window; the picker and "Switch user" in the bar WM.
+5. The "use" docs for all of it (TODO.md "Documentation in three
+   parts").
+
+## Open questions
+
+- `~/src/` before or after `/lib/` on `*load-path*` (after, above;
+  shadowing system namespaces is how you'd patch your own copy of
+  one).
+- Should switching user keep the WM running (close the windows only),
+  or restart it (the profile may name another WM)? Restart is simpler
+  and honest.
+- A user's own themes: `~/src/my/theme.beer` works already if `~/src`
+  is on `*load-path*`; the picker for themes could list them.
+- Per-user packages that aren't projects (installed for one person
+  only): `~/pkg/`? Not until someone needs it.

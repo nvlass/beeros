@@ -117,7 +117,8 @@ switch WMs (a "use" page) and make it switchable without editing
 the input queue, the keyboard hooks and the screen back), then
 `start!` the other, perhaps a menu item and `(beer.wm/switch! 'ns)`;
 windows don't survive (their programs could, later). Next: step 10,
-home. Bar later: the focused program's
+home (design: docs/home.md, 2026-12-12: profiles not security, auto
+login or a picker, `/home/beer` shipped, projects as packages). Bar later: the focused program's
 menus in the bar, desk accessories, desktop icons.
 
 - A widget library as a package (`beer.ui`?): buttons, lists, text

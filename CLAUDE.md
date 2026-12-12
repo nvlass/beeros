@@ -88,7 +88,8 @@ beeros/
 │                         ui/objects.beer (beer.ui.objects: handles, setters, listeners over beer.ui),
 │                         ui/theme.beer (beer.ui.theme), ui/core.beer (beer.ui.core: widgets,
 │                         layout, events, painting; docs/ui.md), themes/ (classic, paper, bevel),
-│                         help.beer (beer.help: docs browser), search.beer (beer.search: ranked
+│                         help.beer (beer.help: docs browser), help/window.beer (beer.help.window:
+│                         the graphical one, F1), search.beer (beer.search: ranked
 │                         search over names, docstrings, namespaces, packages, commands, docs),
 │                         image.beer (beer.image: BMP), srv.beer (beer.srv: /srv named channels)
 ├── packages/<name>/   ← packages (beer.edn, src/, assets/) → /pkg/<name>.tar:
@@ -379,8 +380,10 @@ docs/console.md "Window manager".
 **Help.** `beer.help` (`rootfs/lib/beer/help.beer`): `describe`, `apropos`,
 `namespaces`, `available` (files on `*load-path*` not loaded yet; RET in
 the browser requires them), `browse` (a tty app: namespaces → names → docstrings and
-values, `docs/*.md` copied to `/share/doc` with `ns/name` links). F1 or
-Ctrl-Alt-H in the WM opens it in a window (`beer.wm/open! {:run f}`).
+values, `docs/*.md` copied to `/share/doc` with `ns/name` links).
+Ctrl-Alt-H in the WM opens it in a terminal window (`beer.wm/open! {:run f}`);
+F1 opens `beer.help.window` (`/lib/beer/help/window.beer`, a beer.ui app:
+search box, results, pages; docs/ui.md "Help window").
 Searching is `beer.search` (`rootfs/lib/beer/search.beer`, docs/ui.md
 "Search"): `apropos` and the browser's `/` go through it. Docstrings are what there is to browse: give new public fns one, and
 new C natives a row in their file's `NativeDoc` table (`docs_register`,

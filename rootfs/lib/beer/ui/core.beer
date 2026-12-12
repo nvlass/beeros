@@ -651,27 +651,43 @@
 ;; and the scroll bar (click above or below the thumb: a page). Sends
 ;; [:ui/set path i], :on-select and :on-activate with the item conj'ed.
 ;; Scroll position is the widget's own; to start a new list at the top,
-;; give it a new id (as a React key).
+;; give it a new id (as a React key). Initial :sel and :scroll may be
+;; given; :font is the list's own (beer.font spec). An item map's :color
+;; (a theme colour key like :link, or a number) colours its text.
 
 (def scrollbar-w 6)
 
-(defn row-height [theme] (+ (line-h (font theme)) 2))
+(defn item-color [it theme]
+  (let [c (when (map? it) (:color it))]
+    (cond (number? c) c
+          c (or (col theme c) (col theme :field-fg))
+          :else (col theme :field-fg))))
 
-(defn list-rows [rect theme] (max 1 (quot (- (nth rect 3) 2) (row-height theme))))
+(defn wfont
+  "Widget w's own :font (a beer.font spec, e.g. the theme's :mono), else
+  the theme's."
+  [w theme]
+  (if (:font w)
+    (try (beer.font/font (:font w)) (catch e (font theme)))
+    (font theme)))
+
+(defn row-height [w theme] (+ (line-h (wfont w theme)) 2))
+
+(defn list-rows [rect w theme] (max 1 (quot (- (nth rect 3) 2) (row-height w theme))))
 
 (defn clamp [x lo hi] (max lo (min hi x)))
 
 (def list-box
   {:focusable? true
    :size (fn [w theme]
-           (let [f (font theme)]
+           (let [f (wfont w theme)]
              [(+ 4 scrollbar-w (* (em f) (get w :cols 16)))
-              (+ 2 (* (row-height theme) (get w :rows 6)))]))
+              (+ 2 (* (row-height w theme) (get w :rows 6)))]))
    :on-event
    (fn [w ev app]
      (let [items (get w :items []) n (count items)
            theme (beer.ui.theme/theme)
-           vis (list-rows (:rect ev) theme)
+           vis (list-rows (:rect ev) w theme)
            sel (if (:bind w) (get-in app (:bind w)) (:sel w))
            scroll (clamp (get w :scroll 0) 0 (max 0 (- n vis)))
            t (:type ev) k (:key ev)
@@ -694,7 +710,7 @@
              (let [track (- rh 2)
                    ty (if (> n 0) (quot (* track scroll) n) 0)]
                (scroll-to (if (< (:ry ev) ty) (- scroll vis) (+ scroll vis))))
-             (let [i (+ scroll (quot (- (:ry ev) 1) (row-height theme)))]
+             (let [i (+ scroll (quot (- (:ry ev) 1) (row-height w theme)))]
                (cond (>= i n) [w []]
                      (= i sel) (activate i)
                      :else (select i)))))
@@ -710,9 +726,9 @@
          :else [w nil])))
    :paint
    (fn [surf w r vis theme]
-     (let [[x y rw rh] r f (font theme)
+     (let [[x y rw rh] r f (wfont w theme)
            items (get w :items []) n (count items)
-           rows (list-rows r theme) rh1 (row-height theme)
+           rows (list-rows r w theme) rh1 (row-height w theme)
            sel (if (:bind w) (:value w) (:sel w))
            scroll (clamp (get w :scroll 0) 0 (max 0 (- n rows)))
            tw (- rw 2 scrollbar-w)]
@@ -723,7 +739,7 @@
            (let [j (+ scroll i) ry (+ y 1 (* i rh1)) sel? (= j sel)]
              (when sel? (beer.gfx/fill-rect-on! surf (+ x 1) ry tw rh1 (col theme :selection)))
              (text! surf f (+ x 3) (+ ry 1) (item-text (nth items j))
-                    (if sel? (col theme :selection-fg) (col theme :field-fg))
+                    (if sel? (col theme :selection-fg) (item-color (nth items j) theme))
                     (- tw 4))
              (recur (inc i)))))
        (when (> n rows)

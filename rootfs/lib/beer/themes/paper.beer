@@ -24,6 +24,7 @@
              :cursor         0x3A6EA5
              :selection      0x3A6EA5
              :selection-fg   0xFFFFFF
+             :link           0x1F5FA8
              :menu-bg        0xE0DCD0
              :popup-bg       0xFFFFFF
              :popup-fg       0x202020}

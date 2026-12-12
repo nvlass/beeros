@@ -2,6 +2,24 @@
 
 ## Soon-ish
 
+### Documentation in three parts: design, use, develop
+
+Asked 2026-12-12. Now every `docs/*.md` is copied flat to `/share/doc`.
+Split them (on the disk image at least, `/share/doc/{design,use,develop}`)
+and let the help browsers show the three:
+
+- **design**: why and how things are built (the current docs: ui.md,
+  network.md, filesystem.md, ...).
+- **use**: everyday tasks, short and task-first: bring up a network
+  interface, edit a local file, run a program or package, switch the
+  theme, find help. Written for the WM we have and kept after a full
+  WM arrives (they say how to do it from the REPL too).
+- **develop**: writing an app on beer.ui / beer.ui.objects, making a
+  package, a theme, a WM, a driver; customising `/etc`, reloading.
+
+beer.search's `:doc` source and beer.help's home page then list them by
+part. Start by sorting what exists and writing two or three "use" pages.
+
 ### Browsable documentation: next steps
 
 Done (2026-10-19): `beer.help` (`describe`, `apropos`, `namespaces`,
@@ -91,7 +109,8 @@ list, menus and popups, dialogs (`dialog!`, `ask`), the `bevel` theme
 (painters). Left from step 4: a general `:scroll` container (needs
 clipping or off-screen painting). Step 5: `beer.ui.objects` (handles,
 setters, listeners as a beer.ui app) and `files-obj`. Step 6: fonts. Step 7: `beer.search` (docs/ui.md
-"Search"). Next: step 8, the graphical help window.
+"Search"). Step 8: the help window (`beer.help.window`, F1). Next: step
+9, a second WM with a top bar.
 
 - A widget library as a package (`beer.ui`?): buttons, lists, text
   fields, layout, drawing on a canvas surface and turning its `:events`

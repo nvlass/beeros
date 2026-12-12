@@ -108,6 +108,7 @@
              :cursor         dark
              :selection      0x000080
              :selection-fg   light
+             :link           0x0000C0
              :menu-bg        face
              :popup-bg       face
              :popup-fg       dark}

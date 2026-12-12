@@ -148,7 +148,7 @@
       (= k :ns)
       (let [ns (second target)]
         {:title (str "namespace " ns)
-         :lines (vec (map (fn [nm] (let [d (first-line (:doc (lookup* ns nm)))]
+         :lines (vec (map (fn [nm] (let [d (first-line (:doc (try (meta (symbol (str ns "/" nm))) (catch e nil))))]
                                      [(str "  " nm (if d (str "  - " d) "")) [:name ns nm]]))
                           (publics ns)))})
       (= k :name)
@@ -183,9 +183,16 @@
                               [(str "version " (or (:version info) "?")) nil]
                               [(str "file " (:path info)) nil]
                               ["" nil]
-                              [(str "Run it: (beer.pkg/start \"" nm "\")") nil]]
+                              [(str "Run it: (beer.pkg/start \"" nm "\")") [:start nm]]]
                              (when (:main info)
                                [[(str "Its main namespace: " (:main info)) [:load (str (:main info))]]])))})
+      (= k :start)
+      (let [nm (second target)
+            r (try (beer.pkg/start nm) nil (catch e (if (map? e) (:message e) (pr-str e))))]
+        {:title (str "start " nm)
+         :lines [[(if r (str "Could not start " nm ": " r) (str "Started " nm ".")) nil]
+                 ["" nil]
+                 [(str "package " nm) [:package nm]]]})
       (= k :command)
       (let [nm (second target)
             p (first (filter beer.fs/exists?

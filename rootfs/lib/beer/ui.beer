@@ -39,6 +39,7 @@
   k)
 
 (def ^:dynamic *app* nil)        ; the app state while a view runs
+(def ^:dynamic *window* nil)     ; the window, in its own task (handlers, views)
 
 (defn sub
   "The value of subscription k (with args) for the app state of the view
@@ -191,7 +192,7 @@
   (beer.ui.theme/on-change! [:ui (:id win)] nil)
   (beer.wm/close-canvas! (:canvas win)))
 
-(defn run-loop [win]
+(defn run-loop* [win]
   (let [events (:events (:canvas win))
         sa (:state win)
         nothing {:dirty #{} :full? false}]
@@ -213,6 +214,9 @@
       (finally (close-window win)))))
 
 ;; ── windows ──────────────────────────────────────────────────────────────
+
+(defn run-loop [win]
+  (binding [*window* win] (run-loop* win)))
 
 (defn window!
   "Open a window showing view: a tree [kind {opts} & children], or a fn

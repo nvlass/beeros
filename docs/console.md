@@ -184,7 +184,8 @@ painter.
 | drag the tab | move |
 | click the box in the tab | close |
 | Ctrl-Alt-Enter / Ctrl-Alt-Tab / Ctrl-Alt-W | new / next / close (for when QEMU grabs the mouse) |
-| F1 / Ctrl-Alt-H | the help window (`beer.help/browse`): namespaces, names, docstrings, docs pages |
+| F1 | the help window (`beer.help.window`, docs/ui.md "Help window"): search, results, pages with links |
+| Ctrl-Alt-H | help in a terminal window (`beer.help/browse`): namespaces, names, docstrings, docs pages |
 | Ctrl-\, Ctrl-Alt-Esc, Ctrl-C | interrupt the focused window's REPL (as in "Two REPLs") |
 
 From a REPL: `(beer.wm/open! {:x 100 :y 80 :cols 60})` (`:run f` runs f in

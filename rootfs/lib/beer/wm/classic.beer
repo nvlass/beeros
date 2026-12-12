@@ -14,7 +14,8 @@
 ;;   click the desktop: new REPL    Ctrl-Alt-Enter  new REPL
 ;;   click a window: raise, focus   Ctrl-Alt-Tab    next window
 ;;   drag the tab: move             Ctrl-Alt-W      close
-;;                                  F1, Ctrl-Alt-H  help (beer.help)
+;;                                  F1              help window (beer.help.window)
+;;                                  Ctrl-Alt-H      help in a terminal (beer.help)
 ;;   click the box in the tab: close
 ;;
 ;; Every window draws into its own beer.gfx surface; the screen shows a
@@ -333,12 +334,21 @@
                                                               (:windows st)))))))))
     nil))
 
+(defn help-window!
+  "Open (or raise) the graphical help window, beer.help.window. In its
+  own task: the window's setup talks to the WM, which is this task."
+  []
+  (spawn (fn [] (try (require 'beer.help.window)
+                     ((eval 'beer.help.window/open!))
+                     (catch e (println "help window:" (if (map? e) (:message e) (pr-str e)))))))
+  nil)
+
 (defn wm-key?
   "F1, Ctrl-Alt-Enter/Tab/W/H; true if it was one (and it's done)."
   [ev]
   (let [m (or (:mods ev) #{}) k (:key ev)]
     (when (:down? ev)
-      (cond (and (= k :f1) (empty? m)) (do (help!) true)
+      (cond (and (= k :f1) (empty? m)) (do (help-window!) true)
             (and (contains? m :ctrl) (contains? m :alt))
             (cond (= k :enter) (do (open!) true)
                   (= k :tab)   (do (next-window!) true)

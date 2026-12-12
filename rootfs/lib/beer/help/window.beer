@@ -1,0 +1,116 @@
+;; beer.help.window — the help browser in a window (beer.ui): a search box
+;; over beer.search, its results, and the page (beer.help/page) with its
+;; links. The terminal browser (beer.help/browse) stays for ttys.
+;;
+;;   (beer.help.window/open!)                       ; F1 in the WM
+;;   (beer.help.window/open! [:name "beer.fs" "ls"])
+;;
+;; Type to search (Enter opens the first result); Tab moves between the
+;; box, the results and the page; Enter or a click on the selected line
+;; opens a result or follows a link (coloured); Backspace on the page,
+;; or <, goes back; Escape on the page closes the window.
+
+(ns beer.help.window
+  (:require [beer.ui :as ui] [beer.ui.core :as core] [beer.help :as help]
+            [beer.search :as search] [beer.font] [beer.string :as s]))
+
+(def W 900)
+(def H 560)
+(def results-cols 26)
+
+(defonce current (atom nil))       ; the open window, if any
+
+;; The page: the list kind, plus Backspace (back) and Escape (close).
+(core/reg-kind! :help-page
+                (assoc core/list-box :on-event
+                       (fn [w ev app]
+                         (let [k (when (= (:type ev) :key-down) (:key ev))]
+                           (cond (= k :backspace) [w [[:help/back]]]
+                                 (= k :escape) [w [[:ui/close]]]
+                                 :else ((:on-event core/list-box) w ev app))))))
+
+(defn page-items [pg]
+  (vec (map (fn [l] (if (second l)
+                      {:label (first l) :target (second l) :color :link}
+                      {:label (first l)}))
+            (:lines pg))))
+
+(defn result-items [rs]
+  (vec (map (fn [e] {:label (str (:title e) (if (:summary e) (str "  — " (:summary e)) ""))
+                     :target (:target e)})
+            rs)))
+
+(defn page-cols
+  "Characters of page text across: the window less the results list, in
+  the page font."
+  [theme mono]
+  (let [ui-f (core/font theme)
+        pad (get-in theme [:metrics :padding] 4)
+        sp (get-in theme [:metrics :spacing] 4)
+        rw (+ 4 core/scrollbar-w (* (core/em ui-f) results-cols))
+        pw (- W (* 2 pad) sp rw 4 core/scrollbar-w)
+        mf (try (beer.font/font mono) (catch e (beer.font/font nil)))]
+    (max 20 (dec (quot pw (beer.font/char-width mf 32))))))
+
+(defn render [app target]
+  (let [pg (try (help/page target (:cols app))
+                (catch e {:title "error"
+                          :lines [[(if (map? e) (str (:message e)) (pr-str e)) nil]]}))]
+    (assoc app :target target :page pg :items (page-items pg) :pn (inc (:pn app)))))
+
+(defn go [app target]
+  (render (assoc app :stack (conj (:stack app) (:target app))) target))
+
+(def events
+  {:help/search (fn [app [_ q]]
+                  (let [rs (search/search q)]
+                    (assoc app :results (result-items rs) :rn (inc (:rn app)))))
+   :help/first  (fn [app _]
+                  (let [it (first (:results app))]
+                    (if it
+                      (do (ui/dispatch! ui/*window* [:ui/focus :page])
+                          (go app (:target it)))
+                      app)))
+   :help/open   (fn [app [_ it]] (if (:target it) (go app (:target it)) app))
+   :help/go     (fn [app [_ target]] (go app target))
+   :help/back   (fn [app _]
+                  (if (empty? (:stack app))
+                    app
+                    (render (assoc app :stack (pop (:stack app))) (peek (:stack app)))))})
+
+(defn view [app]
+  (let [pg (:page app) sel (:sel pg)]
+    [:column {:id :root}
+     [:row {:id :bar :padding 0}
+      [:button {:id :back :label " < " :on-click [:help/back] :disabled? (empty? (:stack app))}]
+      [:button {:id :home :label "Home" :on-click [:help/go [:home]]}]
+      [:text {:id :query :bind [:query] :cols 20 :grow 1
+              :on-change [:help/search] :on-submit [:help/first]}]]
+     [:row {:id :main :grow 1 :padding 0}
+      [:list {:id :results :key (:rn app) :items (:results app) :cols results-cols :rows 8
+              :on-activate [:help/open]}]
+      [:help-page {:id :page :key (:pn app) :items (:items app) :grow 1 :rows 8 :cols 40
+                   :font (:mono app) :sel sel :scroll (if sel (max 0 (- sel 3)) 0)
+                   :on-activate [:help/open]}]]
+     [:label {:id :status :text (str (:title pg) "    (" (count (:lines pg)) " lines)")}]]))
+
+(defn open!
+  "Open the help window at target (beer.help's: [:home], [:name ns nm],
+  [:ns ns], [:doc file line], [:search q] ...), or bring the open one to
+  the front (and go to target)."
+  ([] (open! nil))
+  ([target]
+   (let [w @current]
+     (if (and w (get @ui/windows (:id w)))
+       (do (beer.wm/focus! (:id w))
+           (when target (ui/dispatch! w [:help/go target]))
+           w)
+       (let [theme (beer.ui.theme/theme)
+             mono (:mono theme)
+             app0 {:query "" :results [] :rn 0 :pn 0 :stack [] :target nil
+                   :mono mono :cols (page-cols theme mono)}
+             w (ui/window! view {:title "help" :w W :h H :center true :focus :query
+                                 :events events
+                                 :app (render app0 (or target [:home]))})]
+         (reset! current w)
+         w)))))

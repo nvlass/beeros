@@ -386,7 +386,7 @@ More kinds in `beer.ui.core`:
 | kind | value | input | sends |
 |---|---|---|---|
 | `:checkbox` | `:checked?` or `:bind` | click, Space | `[:ui/set path v]`, `:on-change` + v |
-| `:list` | `:items` (strings, or maps shown by `:label`); selected index `:sel` or `:bind` | click selects, click on the selected item or Enter activates; Up/Down/PgUp/PgDn/Home/End, wheel, scroll bar (click above/below the thumb) | `[:ui/set path i]`, `:on-select` / `:on-activate` + item |
+| `:list` | `:items` (strings, or maps shown by `:label`, coloured by `:color`: a theme key like `:link`, or a number); selected index `:sel` or `:bind`; initial `:scroll`; its own `:font` | click selects, click on the selected item or Enter activates; Up/Down/PgUp/PgDn/Home/End, wheel, scroll bar (click above/below the thumb) | `[:ui/set path i]`, `:on-select` / `:on-activate` + item |
 | `:menu-bar`, `:menu` | `:items [{:label :event}]` (no `:event`: disabled) | click, Enter, Space, Down open a popup | the chosen item's `:event` |
 
 **Popups** are part of the window state (`:popup {:owner :items :sel
@@ -540,7 +540,7 @@ Next (planned 2026-12-12), each feeding the following:
 
 7. `beer.search` (done, below): one index over names and docstrings
    (natives' too), namespaces, packages, commands and `/share/doc` pages.
-8. A graphical help window (a beer.ui app: search field, results, the
+8. (done, "Help window" below) A graphical help window (a beer.ui app: search field, results, the
    doc), next to the terminal `beer.help/browse`.
 9. A second WM: a top bar with a search field (help, packages, files),
    clock, window list. `:console {:wm {:ns ...}}` picks it.
@@ -609,6 +609,36 @@ browser knows, for help windows and WM search boxes:
 - **Targets** are beer.help's: its browser's `/` searches every source
   and opens packages, commands and doc pages at the line;
   `beer.help/apropos` is the `:name` part of it.
+
+## Help window (`beer.help.window`, built 2026-12-12)
+
+`/lib/beer/help/window.beer`, a beer.ui app; F1 in the WM opens it (or
+brings it to the front), `(beer.help.window/open! target)` from code.
+The terminal browser (`beer.help/browse`) stays: Ctrl-Alt-H, ttys.
+
+```
+[ < ][Home][ search box ......................................... ]
+[ results (beer.search,  ][ the page (beer.help/page), Terminus;    ]
+[ as you type)           ][ links in the theme's :link colour       ]
+ status: page title, lines
+```
+
+- **Search as you type** (`:on-change`); Enter opens the first result
+  and moves to the page. Enter or a click on the selected line opens a
+  result or follows a link; Tab moves between the box, the results and
+  the page; Backspace on the page (or `<`) goes back, Escape closes.
+- **Pages are beer.help's**, so both browsers show the same thing:
+  namespaces, names, doc pages (opened at a search hit's line),
+  packages (with a "Run it" link, `[:start name]`), commands, search.
+- **The page is the list kind with two keys added** (`:help-page`:
+  `(assoc core/list-box :on-event ...)` handling Backspace and Escape,
+  then the list's own) — the "override a widget" pattern.
+- New in beer.ui for it: `beer.ui/*window*`, bound in a window's task (a
+  handler can `dispatch!` to its own window, e.g. `[:ui/focus id]`);
+  lists take `:font`, `:scroll`, and item `:color`; themes a `:link`
+  colour.
+- Costs (QEMU): the 666-line ui.md page ~400 ms to build (wrapping and
+  resolving backticked names), a namespace page ~40 ms.
 
 ## Open questions
 

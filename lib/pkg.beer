@@ -13,11 +13,22 @@
 ;;   (exec "hello" "you")         ; /bin/hello.beer with *args* ["you"]
 ;;   (start "beermacs" "/x")      ; like a program: its own task (and window)
 ;;   (rescan!)                    ; after copying a tar in
+;;
+;; Projects (docs/home.md): a directory on project-path (~/projects when
+;; someone is logged in) with a beer.edn is a package too, laid out as in
+;; packages/<name>/ (beer.edn, src/, assets/); its :paths (default
+;; ["src"]) go on *load-path*. A project wins over an installed tar of
+;; the same name.
+;;
+;;   (new! "game")                ; ~/projects/game: beer.edn, src/game/core.beer, README
+;;   (start "game")               ; run it as it is
+;;   (pack! "game")               ; /pkg/game.tar, for everyone
 
 (ns beer.pkg)
 
 (defonce pkg-path (atom ["/pkg"]))
 (defonce bin-path (atom ["/bin"]))
+(defonce project-path (atom []))   ; directories of projects (beer.user: ~/projects)
 ;; The logged-in user's directories for *load-path* (beer.user: ~/src/),
 ;; after the system's and the packages', or :first ahead of them all
 (defonce user-paths (atom {:paths [] :first? false}))
@@ -42,17 +53,45 @@
     (when (beer.fs/exists? p)
       (read-string (beer.fs/slurp p)))))
 
-(defn installed
-  "{name info} for every package on pkg-path; the first one wins a name."
+(defn dir? [p] (try (= :dir (:type (beer.fs/stat p))) (catch e false)))
+
+(defn projects
+  "Paths of the project directories (with a beer.edn) on project-path."
   []
-  (reduce (fn [acc tar]
-            (let [edn (try (project tar) (catch e nil))
-                  nm  (or (:name edn) (let [f (last (beer.string/split tar "/"))]
-                                        (subs f 0 (- (count f) 4))))]
+  (mapcat (fn [dir]
+            (if (dir? dir)
+              (filter (fn [p] (and (dir? p) (beer.fs/exists? (str p "/beer.edn"))))
+                      (map (fn [n] (str dir "/" n)) (sort (beer.fs/ls dir))))
+              []))
+          @project-path))
+
+(defn roots "Projects, then package tars: every package's path." []
+  (concat (projects) (tars)))
+
+(defn project-dir? [path] (not (beer.string/ends-with? path ".tar")))
+
+(defn load-paths
+  "The *load-path* entries for the package at path: a tar's top, a
+  project's :paths (default src)."
+  ([path] (load-paths path (try (project path) (catch e nil))))
+  ([path edn]
+   (if (project-dir? path)
+     (map (fn [p] (str path "/" p "/")) (or (:paths edn) ["src"]))
+     [(str path "/")])))
+
+(defn installed
+  "{name info} for every package: projects first, then the tars on
+  pkg-path; the first one wins a name. A project's info has :project?
+  true."
+  []
+  (reduce (fn [acc path]
+            (let [edn (try (project path) (catch e nil))
+                  f   (last (beer.string/split path "/"))
+                  nm  (or (:name edn) (if (project-dir? path) f (subs f 0 (- (count f) 4))))]
               (if (get acc nm)
                 acc
-                (assoc acc nm (assoc (or edn {}) :path tar)))))
-          {} (tars)))
+                (assoc acc nm (assoc (or edn {}) :path path :project? (project-dir? path))))))
+          {} (roots)))
 
 (defn namespaces
   "Namespace files (foo/core.beer) in the tar."
@@ -78,7 +117,7 @@
   []
   (let [ts (tars)
         up @user-paths
-        sys (concat lib-path (map (fn [t] (str t "/")) ts))]
+        sys (concat lib-path (mapcat load-paths (projects)) (map (fn [t] (str t "/")) ts))]
     (warn-duplicates! ts)
     (def beer.core/*load-path* (vec (if (:first? up) (concat (:paths up) sys) (concat sys (:paths up)))))
     (installed)))
@@ -101,8 +140,9 @@
         main (:main edn)]
     (when (nil? main)
       (throw (ex-info (str "pkg: " tar " has no :main in beer.edn") {:path tar :reason :no-main})))
-    (when (not (some (fn [d] (= d (str tar "/"))) beer.core/*load-path*))
-      (def beer.core/*load-path* (conj (vec beer.core/*load-path*) (str tar "/"))))
+    (doseq [lp (load-paths tar edn)]
+      (when (not (some (fn [d] (= d lp)) beer.core/*load-path*))
+        (def beer.core/*load-path* (conj (vec beer.core/*load-path*) lp))))
     (require main)
     (apply (eval (symbol (str main "/-main")))
            (if (empty? args) (or (:args edn) []) args))))
@@ -141,5 +181,102 @@
       (throw (ex-info (str "pkg: no " nm " on " (pr-str @bin-path)) {:name nm :reason :not-found})))
     (binding [*args* (vec args)]
       (load-file script))))
+
+;; ── projects: new!, pack! ────────────────────────────────────────────────
+
+(defn valid-name? [nm]
+  (and (string? nm) (> (count nm) 0) (<= (count nm) 40)
+       (every? (fn [c] (let [i (int c)]
+                         (or (and (>= i 97) (<= i 122)) (and (>= i 48) (<= i 57)) (= c \-))))
+               nm)
+       (let [i (int (nth nm 0))] (and (>= i 97) (<= i 122)))))
+
+(defn project-home []
+  (or (first @project-path)
+      (throw (ex-info "pkg: no project directory (log in: beer.user/login!)" {:reason :no-project-path}))))
+
+(defn template-core [nm]
+  (str "(ns " nm ".core\n"
+       "  (:require [beer.ui :as ui]))\n\n"
+       ";; " nm ": started by (beer.pkg/start \"" nm "\"). Edit, then\n"
+       ";; (beer.reload/ns! '" nm ".core) and start it again.\n\n"
+       "(defn view [app]\n"
+       "  [:column {:id :root}\n"
+       "   [:label {:id :hello :text (str \"Hello from \" (:name app) \"!\")}]\n"
+       "   [:button {:id :close :label \"Close\" :on-click [:ui/close]}]])\n\n"
+       "(defn -main [& args]\n"
+       "  (if (beer.pkg/wm-running?)\n"
+       "    (ui/window! view {:title \"" nm "\" :center true :app {:name \"" nm "\"}})\n"
+       "    (println \"Hello from " nm "!\")))\n"))
+
+(defn new!
+  "Make a project in ~/projects/<nm>: beer.edn (:main <nm>.core),
+  src/<nm>/core.beer with a -main that opens a window, and a README.
+  Returns its path."
+  ([nm] (new! nm {}))
+  ([nm opts]
+   (when (not (valid-name? nm))
+     (throw (ex-info (str "pkg: bad project name " (pr-str nm) " (a-z first, then a-z 0-9 -)")
+                     {:name nm :reason :bad-name})))
+   (let [dir (str (project-home) "/" nm)
+         file-ns (beer.string/replace nm "-" "_")]
+     (when (beer.fs/exists? dir)
+       (throw (ex-info (str "pkg: " dir " exists") {:path dir :reason :exists})))
+     (beer.fs/mkdir! dir)
+     (beer.fs/mkdir! (str dir "/src"))
+     (beer.fs/mkdir! (str dir "/src/" file-ns))
+     (beer.fs/spit! (str dir "/beer.edn")
+                    (str "{:name        " (pr-str nm) "\n"
+                         " :version     \"0.1.0\"\n"
+                         " :description " (pr-str (get opts :description "")) "\n"
+                         " :main        " nm ".core\n"
+                         " :paths       [\"src\"]\n"
+                         " :terminal    false}   ; it opens its own window\n"))
+     (beer.fs/spit! (str dir "/src/" file-ns "/core.beer") (template-core nm))
+     (beer.fs/spit! (str dir "/README")
+                    (str nm "\n\n"
+                         "  (beer.pkg/start \"" nm "\")   run it\n"
+                         "  (beer.pkg/pack! \"" nm "\")   make /pkg/" nm ".tar for everyone\n\n"
+                         "src/ holds the namespaces (" nm ".core is src/" file-ns "/core.beer);\n"
+                         "assets/, if you add it, files read with beer.pkg/resource.\n"))
+     (rescan!)
+     dir)))
+
+(defn tree-entries
+  "[[rel bytes-or-:dir] ...] for everything under dir, rel prefixed with
+  prefix; files and directories starting with . are left out."
+  [dir prefix]
+  (mapcat (fn [n]
+            (let [p (str dir "/" n) rel (str prefix n)]
+              (cond (beer.string/starts-with? n ".") []
+                    (dir? p) (cons [rel :dir] (tree-entries p (str rel "/")))
+                    :else [[rel (beer.fs/read-bytes p)]])))
+          (sort (beer.fs/ls dir))))
+
+(defn pack!
+  "Write the project x (a name or a directory) as a package tar in the
+  first pkg-path directory (/pkg): beer.edn and assets/ at the top, the
+  namespaces of its :paths below. Returns the tar's path."
+  [x]
+  (let [dir (if (beer.string/starts-with? x "/")
+              x
+              (let [i (get (installed) x)]
+                (if (and i (:project? i))
+                  (:path i)
+                  (throw (ex-info (str "pkg: no project " x " in " (pr-str @project-path))
+                                  {:package x :reason :no-project})))))
+        edn (project dir)
+        nm (or (:name edn) (last (beer.string/split dir "/")))
+        out (str (first @pkg-path) "/" nm ".tar")
+        es (concat [["beer.edn" (beer.fs/read-bytes (str dir "/beer.edn"))]]
+                   (if (dir? (str dir "/assets"))
+                     (cons ["assets" :dir] (tree-entries (str dir "/assets") "assets/"))
+                     [])
+                   (mapcat (fn [p] (let [d (str dir "/" p)] (if (dir? d) (tree-entries d "") [])))
+                           (or (:paths edn) ["src"])))]
+    (beer.ustar/write! out es {:mtime (beer.mem/unix-time)})
+    (swap! beer.fs/tar-cache dissoc out)
+    (rescan!)
+    out))
 
 (when (not (empty? @beer.fs/mount-table)) (rescan!))

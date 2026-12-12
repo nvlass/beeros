@@ -130,10 +130,13 @@
      {:label "Theme: paper" :event [:bar/theme 'beer.themes.paper]}
      {:label "Theme: bevel" :event [:bar/theme 'beer.themes.bevel]}]
     (= id :m-programs)
-    (let [ps (sort (keys (try (beer.pkg/installed) (catch e {}))))]
+    (let [inst (try (beer.pkg/installed) (catch e {}))
+          ps (sort (keys inst))]
       (if (empty? ps)
         [{:label "(no packages)"}]
-        (vec (map (fn [p] {:label p :event [:bar/run p]}) ps))))
+        (vec (map (fn [p] {:label (if (:project? (get inst p)) (str p "  (project)") p)
+                           :event [:bar/run p]})
+                  ps))))
     (= id :m-windows)
     (let [ws (app-windows)]
       (vec (concat (map (fn [w] {:label (:title w) :event [:bar/focus (:id w)]}) (reverse ws))

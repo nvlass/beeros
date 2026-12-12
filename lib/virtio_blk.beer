@@ -52,10 +52,22 @@
      :irq        (beer.virtio/irq base)
      :q          q
      :sectors    (capacity base)
+     :lock       (atom nil)
      :read-only? (not= 0 (bit-and f0 f-blk-ro))
      :can-flush? (not= 0 (bit-and f0 f-blk-flush))}))
 
 ;; ── requests ──────────────────────────────────────────────────────────────
+;; One descriptor chain and one header per device, so one request at a
+;; time: a task switched out mid-request would otherwise have its header
+;; and descriptors overwritten by the next task's (seen as io-errors when
+;; the bar WM's search warm-up read the disk next to ~/init.beer).
+
+(defn with-lock [d f]
+  (let [l (:lock d) me (current-task)]
+    (loop []
+      (when (not (compare-and-set! l nil me))
+        (yield) (recur)))
+    (try (f) (finally (reset! l nil)))))
 
 (defn submit!
   "Run descriptor chain 0 and spin until the device completes it. nil on
@@ -91,6 +103,7 @@
     (and write? (:read-only? d))                     :read-only
     (> (+ off (* n sector)) (beer.bytes/capacity buf)) :buffer-too-small
     :else
+    (with-lock d (fn []
     (let [q (:q d)]
       (set-header! d (if write? req-out req-in) lba)
       (beer.virtio/set-desc! q 0 (beer.virtio/extra-addr q x-hdr) 16 beer.virtio/desc-next 1)
@@ -100,15 +113,16 @@
                                (bit-or beer.virtio/desc-next beer.virtio/desc-write))
                              2)
       (beer.virtio/set-desc! q 2 (beer.virtio/extra-addr q x-status) 1 beer.virtio/desc-write 0)
-      (submit! d))))
+      (submit! d))))))
 
 (defn flush-cache! [d]
   (if (:can-flush? d)
+    (with-lock d (fn []
     (let [q (:q d)]
       (set-header! d req-flush 0)
       (beer.virtio/set-desc! q 0 (beer.virtio/extra-addr q x-hdr) 16 beer.virtio/desc-next 1)
       (beer.virtio/set-desc! q 1 (beer.virtio/extra-addr q x-status) 1 beer.virtio/desc-write 0)
-      (submit! d))
+      (submit! d))))
     :unsupported))
 
 ;; ── block-device maps ─────────────────────────────────────────────────────

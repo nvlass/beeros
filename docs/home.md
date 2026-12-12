@@ -1,7 +1,7 @@
 # Home: users, their files, their projects
 
-Status: design (2026-12-12); steps 1 and 2 built (`beer.user`, `~`
-paths, `/home/beer`, login at boot, owners, `~/history`). Step 10 of docs/ui.md "Order of work".
+Status: design (2026-12-12); steps 1-3 built (`beer.user`, `~` paths,
+`/home/beer`, login at boot, owners, `~/history`, projects). Step 10 of docs/ui.md "Order of work".
 
 Someone sits down at beeros to write something. They need a place for
 it: their own namespaces, programs in progress, notes, their settings
@@ -212,6 +212,28 @@ Opened at login (and from the beer menu, "Home"). A beer.ui window:
   `:history` atoms (beer.term gives each terminal one).
 - Session start (`/etc/init.beer`) was done in step 1.
 
+## Built (step 3, 2026-12-12)
+
+- `beer.pkg/project-path` (beer.user sets `[~/projects]` at login, `[]`
+  at logout); `projects`, `roots` (projects, then tars), `load-paths`
+  (a project's `:paths`, default `src`); `installed` lists projects
+  first, with `:project? true`; `rescan!` puts their paths after `/lib/`
+  and before the tars, so a project shadows its installed tar.
+- `(beer.pkg/new! "game")`: `beer.edn` (`:main game.core`, `:paths
+  ["src"]`, `:terminal false`), `src/game/core.beer` (a beer.ui window
+  saying hello, or a println without the WM), `README`. Names: a-z
+  first, then a-z 0-9 -; `-` becomes `_` in the file path.
+- `(beer.pkg/pack! "game")`: `/pkg/game.tar` with `beer.edn`, `assets/`
+  and the `:paths` trees at the top (the layout `make disk` gives
+  `packages/`), dot files left out; `beer.ustar/write!`; drops the
+  tar's cache entry and rescans.
+- The bar's Programs menu marks projects; beer.search's package source
+  watches `roots`.
+- Found on the way: the beerlang virtio-blk driver had no lock, so two
+  tasks reading at once (the bar's search warm-up and `~/init.beer` at
+  boot) overwrote each other's request: io-errors. One request per
+  device now (`with-lock`, `lib/virtio_blk.beer`).
+
 ## Order of work
 
 1. (done, above) `beer.user` (users.edn, current, home, `~` in
@@ -219,8 +241,8 @@ Opened at login (and from the beer menu, "Home"). A beer.ui window:
    `:user "beer"` in `/etc/beeros.edn`.
 2. (done) `/etc/init.beer` session start; ext2 owner stamping; history
    in `~/history`.
-3. Projects: directory packages in `beer.pkg`, `new!`, a ustar writer
-   and `pack!`.
+3. (done) Projects: directory packages in `beer.pkg`, `new!`, a ustar
+   writer and `pack!`.
 4. The home window; the picker and "Switch user" in the bar WM.
 5. The "use" docs for all of it (TODO.md "Documentation in three
    parts").

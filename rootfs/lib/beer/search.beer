@@ -125,7 +125,7 @@
 (register-source! :name    {:entries name-entries :stamp names-stamp})
 (register-source! :ns      {:entries ns-entries
                             :stamp (fn [] [(count (all-ns)) (count beer.core/*load-path*)])})
-(register-source! :package {:entries package-entries :stamp (fn [] (try (vec (beer.pkg/tars)) (catch e nil)))})
+(register-source! :package {:entries package-entries :stamp (fn [] (try (vec (beer.pkg/roots)) (catch e nil)))})
 (register-source! :command {:entries command-entries
                             :stamp (fn [] (vec (map (fn [d] (try (beer.fs/ls d) (catch e nil))) (bin-dirs))))})
 (register-source! :doc     {:entries doc-entries :stamp doc-pages})

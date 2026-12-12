@@ -176,6 +176,7 @@
    (reset! session {:user login :home (home-of login)})
    (when (not (beer.fs/exists? (home))) (make-home! login))
    (reset! beer.pkg/user-paths {:paths (src-paths) :first? (= true (:shadow (profile-of login)))})
+   (reset! beer.pkg/project-path [(path "projects")])
    (beer.pkg/rescan!)
    (when (not (:boot? opts))
      (apply-ui!)
@@ -187,6 +188,7 @@
   []
   (reset! session nil)
   (reset! beer.pkg/user-paths {:paths [] :first? false})
+  (reset! beer.pkg/project-path [])
   (beer.pkg/rescan!)
   nil)
 

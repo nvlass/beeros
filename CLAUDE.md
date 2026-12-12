@@ -297,7 +297,9 @@ Design and API: `docs/packages.md`. A package is a tar with `beer.edn`
 at the top (`:name :main :args ...`) and namespaces below it. `beer.fs`
 reads paths through tar files (`/pkg/hello.tar/hello/core.beer`), and
 `beer.pkg/rescan!` (at boot) puts `/lib/` and every `/pkg/*.tar/` on
-`beer.core/*load-path*`. `(beer.pkg/run "hello" & args)` requires
+`beer.core/*load-path*`; so do the projects in `~/projects` (directories
+with a `beer.edn`; `new!`, `pack!` → `/pkg/<name>.tar`; docs/home.md).
+`(beer.pkg/run "hello" & args)` requires
 `:main` and calls `-main`; `(beer.pkg/exec "hello" & args)` loads
 `/bin/hello.beer` with `beer.pkg/*args*` bound.
 

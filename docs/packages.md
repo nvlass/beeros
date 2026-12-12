@@ -1,7 +1,9 @@
 # Packages
 
 Status: implemented (`lib/ustar.beer`, tar paths in `lib/fs.beer`,
-`lib/pkg.beer`, sample `packages/hello`); remapping is not. Builds on beerlang's existing project tooling (`beer.edn`,
+`lib/pkg.beer`, sample `packages/hello`); remapping is not. Projects
+(packages as directories in `~/projects`, `new!`, `pack!`):
+docs/home.md. Builds on beerlang's existing project tooling (`beer.edn`,
 `beer build`, `beer ubertar`, tar index); the beerlang side is requested in
 beerlang's `TODO.md` ("beeros requests", item 5).
 

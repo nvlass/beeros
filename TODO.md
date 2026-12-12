@@ -120,7 +120,7 @@ windows don't survive (their programs could, later). Step 10, home
 (docs/home.md): steps 1-2 done (`beer.user`, `~` paths, `/home/beer`,
 login at boot, file owners, `~/history`). History appends rewrite the
 file (~20 ms at 400 lines): a real append in beer.ext2 would fix it.
-Next: projects (directory packages, `new!`, `pack!`), then
+Step 3 done: projects (directory packages, `new!`, `pack!`). Next:
 the home window and the user picker. Bar later: the focused program's
 menus in the bar, desk accessories, desktop icons.
 

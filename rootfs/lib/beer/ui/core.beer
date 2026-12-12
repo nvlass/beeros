@@ -89,17 +89,17 @@
 
 ;; ── fonts and metrics ─────────────────────────────────────────────────────
 
-(def builtin-font (beer.font/builtin))
-(defonce fonts (atom {}))
-
 (defn font
-  "The theme's font (loaded once per path), or the built-in 8x8."
+  "The theme's :font, by beer.font/font: nil (the built-in 8x8), a name in
+  /share/fonts (\"helvetica-12\"), a path, or {:name n :fallback spec}."
   [theme]
-  (let [p (:font theme)]
-    (if (nil? p)
-      builtin-font
-      (or (get @fonts p)
-          (let [f (beer.font/load-psf p)] (swap! fonts assoc p f) f)))))
+  (try (beer.font/font (:font theme))
+       (catch e (beer.font/font nil))))
+
+(defn line-h [f] (beer.font/line-height f))
+
+(defn em "Width of a digit: what a widget's :cols counts in." [f]
+  (beer.font/char-width f 48))
 
 (defn tight? [w] (= (:kind w) :menu-bar))
 (defn padding [w theme]
@@ -387,8 +387,8 @@
         pad (get-in theme [:metrics :padding] 4)
         [ox oy ow oh] (get-in st [:layout owner])
         [_ _ ww wh] (get-in st [:layout (:root st)])
-        row-h (+ (:height f) pad)
-        w (min ww (max ow (+ 2 (* 2 pad) (* (:width f) (reduce max 0 (map (fn [it] (count (item-text it))) items))))))
+        row-h (+ (line-h f) pad)
+        w (min ww (max ow (+ 2 (* 2 pad) (reduce max 0 (map (fn [it] (beer.font/text-width f (item-text it))) items)))))
         h (+ 2 (* row-h (count items)))
         y (cond (<= (+ oy oh h) wh) (+ oy oh)
                 (>= (- oy h) 0) (- oy h)
@@ -430,13 +430,10 @@
 ;; ── painting ──────────────────────────────────────────────────────────────
 
 (defn text!
-  "Draw string s at (x,y) on surface surf, at most n characters."
-  [surf f x y s color n]
-  (let [k (min n (count s)) adv (:width f)]
-    (loop [i 0 x x]
-      (when (< i k)
-        (beer.font/draw-glyph-on! surf f x y (beer.font/glyph f (char-code (nth s i))) color nil 1)
-        (recur (inc i) (+ x adv))))))
+  "Draw string s with its line's top-left at (x,y) on surface surf, as
+  much of it as fits in maxw pixels."
+  [surf f x y s color maxw]
+  (beer.font/draw-on! surf f x y (subs s 0 (beer.font/fit f s maxw)) color nil 1))
 
 (defn frame! [surf [x y w h] color]
   (beer.gfx/fill-rect-on! surf x y w 1 color)
@@ -455,11 +452,11 @@
     (doseq [[i it] (indexed (:items p))]
       (let [ry (+ y 1 (* i (:row-h p))) sel? (= i (:sel p))]
         (when sel? (beer.gfx/fill-rect-on! surf (+ x 1) ry (- w 2) (:row-h p) (:selection c)))
-        (text! surf f (+ x pad 1) (+ ry (quot (- (:row-h p) (:height f)) 2)) (item-text it)
+        (text! surf f (+ x pad 1) (+ ry (quot (- (:row-h p) (line-h f)) 2)) (item-text it)
                (cond (and (map? it) (nil? (:event it))) (:disabled c)
                      sel? (:selection-fg c)
                      :else (:popup-fg c))
-               (quot (- w (* 2 pad) 2) (:width f)))))))
+               (- w (* 2 pad) 2))))))
 
 (defn painter [w theme]
   (or (:paint w) (get-in theme [:paint (:kind w)]) (:paint (kind w))))
@@ -489,7 +486,8 @@
 
 (defn text-size [w theme extra]
   (let [f (font theme) pad (padding w theme)]
-    [(+ (* 2 pad) extra (* (:width f) (count (get w :text (get w :label ""))))) (+ (* 2 pad) extra (:height f))]))
+    [(+ (* 2 pad) extra (beer.font/text-width f (get w :text (get w :label ""))))
+     (+ (* 2 pad) extra (line-h f))]))
 
 (defn centered-text!
   "s centred in the rect, or from the left (after the padding) when the
@@ -497,10 +495,11 @@
   [surf w [x y rw rh] s color theme]
   (let [f (font theme)
         pad (padding w theme)
-        n (quot (max 0 (- rw 2 (if (= (:align w) :left) (* 2 pad) 0))) (:width f))
-        tw (* (:width f) (min n (count s)))
+        room (max 0 (- rw 2 (if (= (:align w) :left) (* 2 pad) 0)))
+        s (subs s 0 (beer.font/fit f s room))
+        tw (beer.font/text-width f s)
         tx (if (= (:align w) :left) (+ x pad 1) (+ x (quot (- rw tw) 2)))]
-    (text! surf f tx (+ y (quot (- rh (:height f)) 2)) s color n)))
+    (text! surf f tx (+ y (quot (- rh (line-h f)) 2)) s color room)))
 
 (defn paint-container [surf w [x y rw rh] vis theme]
   (beer.gfx/fill-rect-on! surf x y rw rh
@@ -517,9 +516,9 @@
             (let [f (font theme) pad (padding w theme)]
               (when (not= false (:fill? w))
                 (beer.gfx/fill-rect-on! surf x y rw rh (or (:bg w) (col theme :bg))))
-              (text! surf f (+ x pad) (+ y (quot (- rh (:height f)) 2)) (:text w)
+              (text! surf f (+ x pad) (+ y (quot (- rh (line-h f)) 2)) (:text w)
                      (if (contains? vis :disabled) (col theme :disabled) (or (:fg w) (col theme :fg)))
-                     (quot (max 0 (- rw pad)) (:width f)))))})
+                     (max 0 (- rw pad)))))})
 
 (defn activate [w] [w (if (:on-click w) [(:on-click w)] [])])
 
@@ -548,13 +547,18 @@
 ;; (then edits send [:ui/set path text]); :on-change gets the new text
 ;; conj'ed, :on-submit (Enter) the text. :cursor is a character index.
 
-(defn text-scroll
-  "First visible character, so that cursor stays in view."
-  [cursor visible]
-  (max 0 (- cursor (max 0 (dec visible)))))
+(defn text-room "Pixels for a text field's text." [rw theme w]
+  (max 0 (- rw (* 2 (padding w theme)) 2)))
 
-(defn visible-chars [rw theme w]
-  (quot (max 0 (- rw (* 2 (padding w theme)) 2)) (:width (font theme))))
+(defn text-scroll
+  "First visible character of s, so that the cursor (before character c)
+  stays inside room pixels."
+  [f s c room]
+  (loop [sc c w 0]
+    (if (> sc 0)
+      (let [w2 (+ w (beer.font/char-width f (int (nth s (dec sc)))))]
+        (if (> w2 (dec room)) sc (recur (dec sc) w2)))
+      0)))
 
 (defn text-edit [w s s' c']
   (let [w2 (assoc w :cursor c')
@@ -566,7 +570,7 @@
   {:focusable? true
    :size (fn [w theme]
            (let [f (font theme) pad (padding w theme)]
-             [(+ (* 2 pad) 2 (* (:width f) (get w :cols 16))) (+ (* 2 pad) 2 (:height f))]))
+             [(+ (* 2 pad) 2 (* (em f) (get w :cols 16))) (+ (* 2 pad) 2 (line-h f))]))
    :on-event
    (fn [w ev app]
      (let [s (if (:bind w) (str (get-in app (:bind w) "")) (get w :text ""))
@@ -579,8 +583,8 @@
              (= t :mouse-down)
              (let [theme (beer.ui.theme/theme) f (font theme)
                    [_ _ rw _] (:rect ev)
-                   sc (text-scroll c (visible-chars rw theme w))
-                   i (+ sc (quot (+ (- (:rx ev) (padding w theme) 1) (quot (:width f) 2)) (:width f)))]
+                   sc (text-scroll f s c (text-room rw theme w))
+                   i (+ sc (beer.font/index-at f (subs s sc) (- (:rx ev) (padding w theme) 1)))]
                (move (max 0 (min n i))))
              (not= t :key-down) [w nil]
              (= k :left) (move (max 0 (dec c)))
@@ -597,15 +601,15 @@
            f (font theme) pad (padding w theme)
            s (or (:text w) "") n (count s)
            c (min n (get w :cursor n))
-           vis-n (visible-chars rw theme w)
-           sc (text-scroll c vis-n)
-           ty (+ y (quot (- rh (:height f)) 2))]
+           room (text-room rw theme w)
+           sc (text-scroll f s c room)
+           ty (+ y (quot (- rh (line-h f)) 2))]
        (beer.gfx/fill-rect-on! surf x y rw rh (col theme :field-bg))
        (frame! surf r (col theme (if (contains? vis :focused) :accent :line)))
-       (text! surf f (+ x pad 1) ty (subs s sc (min n (+ sc vis-n)))
-              (if (contains? vis :disabled) (col theme :disabled) (col theme :field-fg)) vis-n)
+       (text! surf f (+ x pad 1) ty (subs s sc)
+              (if (contains? vis :disabled) (col theme :disabled) (col theme :field-fg)) room)
        (when (contains? vis :focused)
-         (beer.gfx/fill-rect-on! surf (+ x pad 1 (* (:width f) (- c sc))) ty 1 (:height f)
+         (beer.gfx/fill-rect-on! surf (+ x pad 1 (beer.font/text-width f (subs s sc c))) ty 1 (line-h f)
                                  (col theme :cursor)))))})
 
 ;; Checkbox: its value is :checked?, or the :bind path in :app; a click
@@ -615,8 +619,8 @@
   {:focusable? true
    :size (fn [w theme]
            (let [f (font theme) pad (padding w theme)]
-             [(+ (* 2 pad) (:height f) 4 (* (:width f) (count (get w :label ""))))
-              (+ (* 2 pad) (:height f))]))
+             [(+ (* 2 pad) (line-h f) 4 (beer.font/text-width f (get w :label "")))
+              (+ (* 2 pad) (line-h f))]))
    :on-event
    (fn [w ev app]
      (let [t (:type ev)
@@ -630,16 +634,16 @@
              :else [w nil])))
    :paint
    (fn [surf w [x y rw rh] vis theme]
-     (let [f (font theme) pad (padding w theme) b (:height f)
+     (let [f (font theme) pad (padding w theme) b (line-h f)
            bx (+ x pad) by (+ y (quot (- rh b) 2))
            on? (if (:bind w) (:value w) (:checked? w))]
        (beer.gfx/fill-rect-on! surf x y rw rh (or (:bg w) (col theme :bg)))
        (beer.gfx/fill-rect-on! surf bx by b b (col theme :field-bg))
        (frame! surf [bx by b b] (col theme (if (contains? vis :focused) :accent :line)))
        (when on? (beer.gfx/fill-rect-on! surf (+ bx 3) (+ by 3) (- b 6) (- b 6) (col theme :accent)))
-       (text! surf f (+ bx b 4) (+ y (quot (- rh (:height f)) 2)) (get w :label "")
+       (text! surf f (+ bx b 4) (+ y (quot (- rh (line-h f)) 2)) (get w :label "")
               (if (contains? vis :disabled) (col theme :disabled) (col theme :fg))
-              (quot (max 0 (- rw b 4 pad)) (:width f)))))})
+              (max 0 (- rw b 4 pad)))))})
 
 ;; List: :items (strings, or maps shown by :label), one selected: :sel,
 ;; or an index at the :bind path. Click selects, a click on the selected
@@ -651,7 +655,7 @@
 
 (def scrollbar-w 6)
 
-(defn row-height [theme] (+ (:height (font theme)) 2))
+(defn row-height [theme] (+ (line-h (font theme)) 2))
 
 (defn list-rows [rect theme] (max 1 (quot (- (nth rect 3) 2) (row-height theme))))
 
@@ -661,7 +665,7 @@
   {:focusable? true
    :size (fn [w theme]
            (let [f (font theme)]
-             [(+ 4 scrollbar-w (* (:width f) (get w :cols 16)))
+             [(+ 4 scrollbar-w (* (em f) (get w :cols 16)))
               (+ 2 (* (row-height theme) (get w :rows 6)))]))
    :on-event
    (fn [w ev app]
@@ -720,7 +724,7 @@
              (when sel? (beer.gfx/fill-rect-on! surf (+ x 1) ry tw rh1 (col theme :selection)))
              (text! surf f (+ x 3) (+ ry 1) (item-text (nth items j))
                     (if sel? (col theme :selection-fg) (col theme :field-fg))
-                    (quot (- tw 4) (:width f)))
+                    (- tw 4))
              (recur (inc i)))))
        (when (> n rows)
          (let [track (- rh 2) sx (+ x rw -1 (- scrollbar-w))

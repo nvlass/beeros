@@ -54,7 +54,8 @@ A theme is a map:
 
 ```clojure
 {:name    "classic"
- :font    "/share/fonts/ter-v16n.psf"      ; beer.font/load-psf; nil = built-in 8x8
+ :font    {:name "helvetica-12" :fallback "terminus-12"}  ; widgets, titles
+ :mono    "terminus-16"                    ; the WM's terminals; nil = 8x8
  :colors  {:bg 0x303540 :fg 0xE0E0E0 :accent 0xE8B860
            :field-bg 0x101418 :frame 0x606878 :frame-active 0xE8B860
            :selection 0x405880 :disabled 0x808080}
@@ -78,6 +79,46 @@ A theme is a map:
 - **Metrics feed layout.** A widget's preferred size comes from the
   theme (font height, padding, border), so a bigger font makes bigger
   buttons without touching the app.
+
+### Fonts (built, 2026-12-12)
+
+Bitmap fonts in `/share/fonts`, loaded by name with
+`(beer.font/font spec)` (once; cached):
+
+| spec | font |
+|---|---|
+| `nil` | the built-in 8x8 (ASCII) |
+| `"terminus-16"` | `/share/fonts/terminus-16.bfnt` |
+| `"/some/file.psf"` | a path: `.bfnt`, PSF2 or PSF1 |
+| `{:name "helvetica-12" :fallback "terminus-12"}` | characters Helvetica lacks (Greek, most symbols) come from Terminus, on the same baseline |
+
+Shipped (772 KB): **Terminus** 12/14/16/20/24 and 12/16 bold
+(monospaced, Latin, Greek, Cyrillic, box drawing; OFL) and **Adobe
+Helvetica** 10/12/14/18/24 and 10/12/14/18 bold (proportional, Latin;
+the X11 75 dpi BDFs, permissive licence). Licences next to them.
+`(beer.font/available)` lists them.
+
+- **`.bfnt`** is ours (`scripts/bdf2font.py` converts a BDF): each glyph
+  in a fixed cell, so the one native `beer.gfx/blit-bits-on!` draws it,
+  plus per-glyph advances, the pen's place in the cell (`:x-off`), the
+  baseline (`:cell-ascent`) and the line height (`:line-h`), apart from
+  the cell, so accented capitals may overhang the line. Sources:
+  `terminus-font-4.49.1` (sourceforge) and xorg `font-adobe-75dpi-1.0.4`.
+- **Measuring:** `text-width`, `char-width`, `fit` (characters that fit
+  in n pixels), `index-at` (the boundary nearest a pixel offset),
+  `line-height`, `ascent`. `draw-on!` puts a string's line top-left at
+  (x,y) and returns the x after it.
+- **In the theme:** `:font` (widgets, WM titles) and `:mono` (WM
+  terminals; `:font` in the WM's options overrides it). The default
+  theme has Helvetica 12 + Terminus 12 and Terminus 16; paper Helvetica
+  14. A font that fails to load falls back to the 8x8. `beer.ui`
+  windows default to `:scale 1` (2 with the 8x8 font).
+- **Cost** (QEMU): loading a font ~50 ms; measuring ~23 µs a
+  character; a full paint of the core test window 10.6 ms (8.1 with the
+  8x8). A `text-width` native would be the first optimisation.
+- **Not done:** outline fonts (TrueType: stb_truetype as a native, for
+  big text in the graphics editor), anti-aliasing (needs an alpha blit),
+  kerning, per-widget fonts (`:font` on a widget).
 
 ## The shared core (`beer.ui.core`)
 
@@ -477,7 +518,8 @@ differs): `(beer.pkg/run "files-obj")`.
 - **The WM reads the theme** for its frames, title bars, desktop and
   cursor (`:paint :frame` etc.), so a theme restyles the WM and the
   widgets together.
-- Candidates once the front exists: a tiling WM, and a full-screen
+- Candidates once the front exists: a WM with a top bar (search,
+  launcher; next, see Order of work), a tiling WM, and a full-screen
   one-window-at-a-time WM for small screens (the phone, the Pi on a TV).
 
 ## Order of work
@@ -492,7 +534,19 @@ differs): `(beer.pkg/run "files-obj")`.
    prove the look really swaps.
 5. `beer.ui.objects` (B) as an A app, with the same demo rewritten in
    it.
-6. The graphics editor (TODO.md) on whichever model fits it better.
+6. Fonts (done): bitmap fonts in `/share/fonts`, proportional text.
+
+Next (planned 2026-12-12), each feeding the following:
+
+7. `beer.search`: one index over names and docstrings (beerlang's
+   `docs_register` data too), packages and `/share/doc` pages.
+8. A graphical help window (a beer.ui app: search field, results, the
+   doc), next to the terminal `beer.help/browse`.
+9. A second WM: a top bar with a search field (help, packages, files),
+   clock, window list. `:console {:wm {:ns ...}}` picks it.
+10. Home: a window at boot (packages, recent files, REPL, help, theme);
+    later perhaps the editor's `*home*` buffer.
+11. The graphics editor (TODO.md) on whichever model fits it better.
 
 ## Prior art
 
@@ -531,7 +585,8 @@ FRP-flavoured part. Worth reading before building:
 - Window resizing: canvases have a fixed size today. Layout handles any
   rect; the WM would need a resize event (`{:type :resize :w :h}`) and a
   new surface.
-- Fonts per widget, or one theme font? Start with one plus a `:mono`.
+- Fonts per widget, or one theme font? One `:font` plus `:mono` now;
+  a widget's own `:font` would be easy (core/font looks at the theme).
 - Animations (a blinking text cursor, smooth scrolling) need a timer
   event into the window task; `(beer.ui/after! ms msg)` putting a
   message on `:inbox` later would do.

@@ -4,6 +4,7 @@
 ;;   {:name "classic"
 ;;    :colors  {:desktop :frame :frame-active :frame-inactive :title-fg ...}
 ;;    :metrics {:border :title-h ...}
+;;    :font "helvetica-12" :mono "terminus-16"          ; beer.font/font
 ;;    :paint   {:frame (fn [w focused? theme] ...) ...}}   ; optional
 ;; A theme given to use! may be partial: what it leaves out comes from
 ;; `default`. Themes are namespaces defining `theme` (/lib/beer/themes/),
@@ -16,7 +17,11 @@
 
 (def default
   {:name    "default"
-   :font    nil                ; a PSF file (beer.font/load-psf); nil: the built-in 8x8
+   ;; fonts (beer.font/font): a name in /share/fonts, a path, a map
+   ;; {:name :fallback}, or nil for the built-in 8x8. :font for widgets and
+   ;; titles, :mono (monospaced) for the WM's terminals.
+   :font    {:name "helvetica-12" :fallback "terminus-12"}
+   :mono    "terminus-16"
    :colors  {:desktop        0x2E3440    ; the WM
              :frame          0x000000
              :frame-active   0xE5C07B
@@ -71,6 +76,8 @@
   "Theme t with what it leaves out taken from default."
   [t]
   (assoc t
+         :font    (if (contains? t :font) (:font t) (:font default))
+         :mono    (if (contains? t :mono) (:mono t) (:mono default))
          :colors  (merge (:colors default) (:colors t))
          :metrics (merge (:metrics default) (:metrics t))
          :paint   (merge (:paint default) (:paint t))))

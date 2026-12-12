@@ -3,7 +3,7 @@
 Status: tty layer, line editor, interrupt keys and a framebuffer
 terminal with its own REPL implemented (`lib/tty.beer`,
 `lib/lineedit.beer`, `kernel/console.c`, `/lib/beer/term.beer`,
-`/lib/beer/font.beer`). PSF fonts load; none ships on the disk yet.
+`/lib/beer/font.beer`). Fonts in `/share/fonts` (docs/ui.md "Fonts").
 
 ```
  keystrokes ──► beer.lineedit ──► ANSI text
@@ -99,8 +99,10 @@ the cursor would make long lines cheaper (the term draws ~8 chars/ms).
 `/lib/beer/term.beer` on the disk, so it can be edited and reloaded like
 any namespace. A term is an atom: a grid of cells `[char fg bg]`, the
 cursor, SGR state and the parser state, drawn into a rectangle of the
-framebuffer with a `beer.font` font (default: the builtin 8x8 at scale 2,
-80x45 on the 1280x720 ramfb).
+framebuffer with a `beer.font` font, monospaced (`:font`, a font map or
+name such as `"terminus-16"`; default: the builtin 8x8 at scale 2,
+80x45 on the 1280x720 ramfb). WM windows use the theme's `:mono`
+(Terminus 16) at scale 1, 80x24.
 
 ```clojure
 (def t (beer.term/make {:x 0 :y 0 :cols 80 :rows 20 :scale 2}))
@@ -270,17 +272,18 @@ WM: a library that draws on a canvas's `:surface` and turns its
 `:events` into higher-level ones. Then it works under any WM, and a
 full-screen canvas gives a program its own look with no WM frame.
 
-## Fonts and config on disk (planned)
+## Fonts and config on disk
 
-- **Fonts** (`/lib/beer/font.beer`, done): a font is a map `{:width
+- **Fonts** (`/lib/beer/font.beer`): a font is a map `{:width
   :height :stride :bytes :base :glyph-size :count :unicode}` over a
-  ByteBuffer; `(beer.font/load-psf path)` reads PSF1 and PSF2 (Linux
-  console fonts, many exist, e.g. Terminus, OFL), with their Unicode
-  tables; `(beer.font/builtin)` wraps the 8x8 font of `lib/gfx.beer`.
-  `draw!`/`draw-glyph!` on `beer.gfx/blit-bits!`. To do: ship a PSF in
-  `/share/fonts` and pick it in `/etc/beeros.edn`.
+  ByteBuffer (proportional ones add advances and a baseline);
+  `(beer.font/font "terminus-16")` loads `/share/fonts/terminus-16.bfnt`
+  (our format, from BDF by `scripts/bdf2font.py`), `load-psf` reads PSF1
+  and PSF2, `(beer.font/builtin)` wraps the 8x8 font of `lib/gfx.beer`.
+  `draw-on!`/`draw-glyph-on!` on `beer.gfx/blit-bits-on!`. Shipped
+  fonts, measuring and themes: docs/ui.md "Fonts".
 - **Config: EDN** in `/etc/beeros.edn` (`read-string` of the file), e.g.
-  `{:console {:font "/share/fonts/ter-v16n.psf" :tty :fb} :keyboard
+  `{:console {:wm {:ns beer.wm.classic :cols 80 :rows 24}} :keyboard
   {:layout :us}}`, read at boot.
 - **Boot script**: `/etc/init.beer` (done; see `docs/filesystem.md`) —
   where the editor will eventually start.

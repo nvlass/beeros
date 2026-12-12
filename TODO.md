@@ -68,6 +68,15 @@ limit.
 
 ### WM and widgets
 
+Plan (2026-12-12), docs/ui.md "Order of work" 7-11: `beer.search`
+(names, docstrings, packages, docs) → a graphical help window → a
+second WM with a top bar (search, launcher) → a home window → the
+graphics editor. Fonts done (2026-12-12): `/share/fonts` (Terminus,
+Helvetica), `beer.font/font` by name with a fallback, proportional text
+in `beer.ui.core` and WM titles, `:font`/`:mono` in themes. Later: a
+`text-width` native, TrueType (stb_truetype) for big text, per-widget
+fonts. Other WMs: tiling, one-window full screen (phone, Pi on a TV).
+
 The contract a WM keeps is in docs/console.md "Writing another WM".
 Design for themes, the widget libraries (data and object models)
 and a swappable WM: docs/ui.md.
@@ -81,8 +90,8 @@ Step 3: `beer.ui` (`window!`, view fns, `reg-event`/`reg-sub`, `watch`,
 list, menus and popups, dialogs (`dialog!`, `ask`), the `bevel` theme
 (painters). Left from step 4: a general `:scroll` container (needs
 clipping or off-screen painting). Step 5: `beer.ui.objects` (handles,
-setters, listeners as a beer.ui app) and `files-obj`. Next: step 6,
-the graphics editor.
+setters, listeners as a beer.ui app) and `files-obj`. Step 6: fonts. Next:
+step 7, `beer.search`.
 
 - A widget library as a package (`beer.ui`?): buttons, lists, text
   fields, layout, drawing on a canvas surface and turning its `:events`
@@ -93,8 +102,8 @@ the graphics editor.
 
 Next to beermacs (which stays the small, hackable one): draws straight
 into a `beer.wm` surface — fonts, colours, split views, mouse — on the
-same text model (`beermacs.buffer`). Wants a PSF font in `/share/fonts`
-(e.g. Terminus) chosen in `/etc/beeros.edn`.
+same text model (`beermacs.buffer`). Fonts are there (Terminus for
+code, Helvetica for UI text; `beer.font`).
 
 ### Actors and named channels
 

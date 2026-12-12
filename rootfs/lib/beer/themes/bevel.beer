@@ -75,8 +75,8 @@
     (beer.gfx/fill-rect-on! s (- ww b) 0 b wh face)
     (raised! s 0 0 ww wh)
     (beer.gfx/fill-rect-on! s b b (- ww (* 2 b)) th bar)
-    (core/text! s f (+ b 4) (+ b (quot (- th (:height f)) 2)) (:title w) light
-                (quot (- ww (* 2 b) th 8) (:width f)))
+    (core/text! s f (+ b 4) (+ b (quot (- th (core/line-h f)) 2)) (:title w) light
+                (- ww (* 2 b) th 8))
     (let [bx (- ww b th) by b]
       (beer.gfx/fill-rect-on! s (+ bx 2) (+ by 2) (- th 4) (- th 4) face)
       (raised! s (+ bx 2) (+ by 2) (- th 4) (- th 4))

@@ -57,16 +57,17 @@
 
 (defn make
   "A terminal. Options: :x :y (pixels, 0), :cols :rows (default: fill the
-  screen), :font (beer.font map, default the builtin 8x8), :scale (2),
+  screen), :font (a beer.font map or name, monospaced, e.g. \"terminus-16\";
+  default the builtin 8x8), :scale (2),
   :fg :bg (palette indexes, 7 and 0). For a window system: :surface (a
   beer.gfx surface id to draw into; 0, the screen, by default), :present
   (fn called by the renderer after each batch it drew), :keys (a channel
   of beer.input key events to read instead of beer.input's queue)."
   [opts]
-  (let [font  (or (:font opts) (beer.font/builtin))
+  (let [font  (beer.font/font (:font opts))
         scale (get opts :scale 2)
-        cw    (* scale (:width font))
-        ch    (* scale (:height font))
+        cw    (* scale (beer.font/char-width font 32))
+        ch    (* scale (beer.font/line-height font))
         x     (get opts :x 0)
         y     (get opts :y 0)
         cols  (get opts :cols (quot (- (beer.gfx/width) x) cw))

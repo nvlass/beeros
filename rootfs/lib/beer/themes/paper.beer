@@ -27,4 +27,5 @@
              :menu-bg        0xE0DCD0
              :popup-bg       0xFFFFFF
              :popup-fg       0x202020}
-   :metrics {:border 2 :title-h 14 :padding 5 :spacing 6}})
+   :metrics {:border 2 :title-h 14 :padding 5 :spacing 6}
+   :font    {:name "helvetica-14" :fallback "terminus-14"}})

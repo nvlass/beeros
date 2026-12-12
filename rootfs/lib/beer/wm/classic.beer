@@ -21,7 +21,7 @@
 ;; surface where the owner map says so (restack! sets it, back to front),
 ;; so a window never draws over the one above it.
 ;;
-;;   (beer.wm/start! {:ns 'beer.wm.classic :cols 48 :rows 14 :scale 2})
+;;   (beer.wm/start! {:ns 'beer.wm.classic :cols 80 :rows 24})
 ;;   (beer.wm/open! {:x 100 :y 80})
 ;;   (def c (beer.wm/canvas! {:w 320 :h 200 :scale 2}))   ; a window to draw in
 ;;   (beer.gfx/fill-rect-on! (:surface c) 10 10 50 50 0xFF0000) (beer.wm/show! c)
@@ -31,24 +31,30 @@
 
 (defn color [k] (beer.ui.theme/color k))
 
+;; Titles are in the theme's :font (beer.font/font); terminals in :font
+;; of the WM's options, else the theme's :mono. A font that won't load is
+;; the built-in 8x8.
+(defn safe-font [spec] (try (beer.font/font spec) (catch e (beer.font/font nil))))
+(defn title-font [] (safe-font (:font (beer.ui.theme/theme))))
+
 ;; A window's frame sizes, fixed when it opens (its contents sit inside
-;; them): :border, and :tab-h, the title tab (8x8 font + padding)
+;; them): :border, and :tab-h, the title tab (the theme's :title-h, or
+;; the title font's line + 4 if that is taller)
 (defn frame-metrics []
-  {:border (beer.ui.theme/metric :border) :tab-h (beer.ui.theme/metric :title-h)})
+  {:border (beer.ui.theme/metric :border)
+   :tab-h (max (beer.ui.theme/metric :title-h)
+               (+ 4 (beer.font/line-height (title-font))))})
 
 (defonce state (atom {:windows [] :focus nil :pointer [0 0] :drag nil :next 1
                   :opts {} :task nil}))
 
-(def font (beer.font/builtin))
-
 ;; ── drawing a window's frame ──────────────────────────────────────────────
 
-(defn text-on! [s x y text color]
-  (let [n (count text)]
-    (loop [i 0 x x]
-      (when (< i n)
-        (beer.font/draw-glyph-on! s font x y (beer.font/glyph font (int (nth text i))) color nil 1)
-        (recur (inc i) (+ x 8))))))
+(defn text-on!
+  "text in the title font, its line's top at y, clipped to maxw pixels."
+  [s x y text color maxw]
+  (let [f (title-font)]
+    (beer.font/draw-on! s f x y (subs text 0 (beer.font/fit f text maxw)) color nil 1)))
 
 (defn close-box [w]                   ; [x y size] in window coordinates
   (let [b (:border w) th (:tab-h w)]
@@ -70,7 +76,8 @@
     (beer.gfx/fill-rect-on! s (- ww border) 0 border wh edge)
     (beer.gfx/fill-rect-on! s border border (- ww (* 2 border)) tab-h tab)
     (beer.gfx/fill-rect-on! s border (+ border tab-h) (- ww (* 2 border)) border edge)
-    (text-on! s (+ border 4) (+ border (quot (- tab-h 8) 2)) (:title w) text)
+    (text-on! s (+ border 4) (+ border (quot (- tab-h (beer.font/line-height (title-font))) 2))
+              (:title w) text (- bx border 8))
     ;; close box: a framed square with an x
     (beer.gfx/fill-rect-on! s (+ bx 2) (+ by 2) (- bs 4) (- bs 4) text)
     (beer.gfx/fill-rect-on! s (+ bx 3) (+ by 3) (- bs 6) (- bs 6) tab)
@@ -125,10 +132,11 @@
   ([] (open! {}))
   ([opts]
    (let [o     (merge (:opts @state) opts)
-         scale (get o :scale 2)
-         cols  (get o :cols 48)
-         rows  (get o :rows 14)
-         cw    (* scale (:width font)) ch (* scale (:height font))
+         scale (get o :scale 1)
+         cols  (get o :cols 80)
+         rows  (get o :rows 24)
+         tf    (safe-font (if (contains? o :font) (:font o) (:mono (beer.ui.theme/theme))))
+         cw    (* scale (beer.font/char-width tf 32)) ch (* scale (beer.font/line-height tf))
          fm    (frame-metrics)
          border (:border fm) tab-h (:tab-h fm)
          w     (+ (* 2 border) (* cols cw))
@@ -141,7 +149,7 @@
      (let [id   n
            keys (chan 64)
            t    (beer.term/make {:surface s :x border :y (+ border tab-h border)
-                                 :cols cols :rows rows :scale scale :keys keys
+                                 :cols cols :rows rows :scale scale :keys keys :font tf
                                  :present (fn [] (let [w (window id)] (when w (present! w))))})
            win  (merge fm {:id id :surf s :x x :y y :w w :h h :title (get o :title (str "repl " n))
                            :term t :keys keys})]

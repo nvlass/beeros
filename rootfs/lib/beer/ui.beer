@@ -219,7 +219,8 @@
   of the app state returning one (drawn again after every change; read
   subscriptions in it with sub). Options: :app (initial state), :events
   {k handler} (before reg-event's), :on-close (an event vector; default:
-  close), :focus (a widget id), :title :x :y :scale :fullscreen, :center
+  close), :focus (a widget id), :title :x :y, :scale (1; 2 with the 8x8
+  font), :fullscreen, :center
   true (middle of the screen), :w :h (default: the view's preferred
   size). Returns the window; its task owns the state."
   ([view] (window! view {}))
@@ -228,7 +229,7 @@
          tree (tree-of view app)
          st0 (mark-opts (core/state tree app))
          [pw ph] (core/pref st0 (:root st0) (beer.ui.theme/theme))
-         cw (get opts :w pw) ch (get opts :h ph) sc (get opts :scale 2)
+         cw (get opts :w pw) ch (get opts :h ph) sc (get opts :scale (if (:font (beer.ui.theme/theme)) 1 2))
          at (if (:center opts)
               {:x (max 0 (quot (- (beer.gfx/width) (* sc cw)) 2))
                :y (max 0 (quot (- (beer.gfx/height) (* sc ch)) 2))}

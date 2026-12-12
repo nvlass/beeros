@@ -8,9 +8,16 @@
 ;; beer.gfx/blit-bits! draws. Without :unicode, glyph n is codepoint
 ;; (+ :first n).
 ;;
+;;   (def f (font "helvetica-12"))                ; /share/fonts/helvetica-12.bfnt
+;;   (def f (font {:name "helvetica-12" :fallback "terminus-12"}))
 ;;   (def f (load-psf "/share/fonts/foo.psf"))   ; PSF1 or PSF2
 ;;   (def f (builtin))                            ; the 8x8 font of beer.gfx
 ;;   (draw! f 10 10 "λ" 0xFFFFFF nil 2)
+;;   (text-width f "Files")  (fit f s px)  (line-height f)
+;;
+;; Proportional fonts (.bfnt) add :advances (per-glyph advances at that
+;; offset in :bytes), :x-off/:cell-ascent (pen and baseline in the cell),
+;; :line-h, :ascent; (:width, :height) stay the cell that blit-bits! draws.
 
 (ns beer.font)
 
@@ -110,32 +117,171 @@
 
 (defn load-psf [path] (parse-psf (beer.fs/read-bytes path)))
 
-;; ── drawing ───────────────────────────────────────────────────────────────
+;; ── .bfnt (scripts/bdf2font.py) ──────────────────────────────────────────
+
+(defn parse-bfnt
+  "Font map from the bytes of a .bfnt file (scripts/bdf2font.py: BDF
+  fonts, proportional ones too)."
+  [buf]
+  (let [u16    (fn [o] (beer.bytes/u16le buf o))
+        flags  (u16 6)
+        n      (beer.bytes/u32le buf 8)
+        prop?  (not= 0 (bit-and flags 1))
+        advs   (+ 32 (* 4 n))
+        base   (if prop? (+ advs n (rem (- 4 (rem n 4)) 4)) advs)
+        y-off  (u16 30)
+        uni    (loop [g 0 m {}]
+                 (if (< g n) (recur (inc g) (assoc m (beer.bytes/u32le buf (+ 32 (* 4 g))) g)) m))]
+    {:width (u16 12) :height (u16 14) :stride (u16 16) :bytes buf :base base
+     :glyph-size (beer.bytes/u32le buf 24) :count n :first 0 :unicode uni
+     :advance (u16 22) :advances (when prop? advs)
+     :x-off (u16 18) :y-off y-off :line-h (u16 28)
+     :cell-ascent (u16 20) :ascent (- (u16 20) y-off)}))
+
+(defn parse
+  "Font map from a font file's bytes: .bfnt, PSF2 or PSF1."
+  [buf]
+  (if (and (= (beer.bytes/u8 buf 0) 66) (= (beer.bytes/u8 buf 1) 70)
+           (= (beer.bytes/u8 buf 2) 78) (= (beer.bytes/u8 buf 3) 84))
+    (parse-bfnt buf)
+    (parse-psf buf)))
+
+;; ── fonts by name ─────────────────────────────────────────────────────────
+
+(def dir "/share/fonts/")
+
+(defn path-of
+  "The file of a font name: \"terminus-16\" is /share/fonts/terminus-16.bfnt;
+  a path (starting with /) is itself."
+  [name]
+  (if (= "/" (subs name 0 1)) name (str dir name ".bfnt")))
+
+(defn available
+  "Font names in /share/fonts."
+  []
+  (let [suffix ".bfnt"]
+    (sort (map (fn [f] (subs f 0 (- (count f) 5)))
+               (filter (fn [f] (and (> (count f) 5) (= suffix (subs f (- (count f) 5)))))
+                       (beer.fs/ls dir))))))
+
+(defonce cache (atom {}))
+
+(defn font
+  "A font map by spec, loaded once: nil (the built-in 8x8), a name or path
+  (path-of), a font map (itself), or {:name n :fallback spec} (characters
+  n lacks are drawn from the fallback, e.g. Greek from Terminus)."
+  [spec]
+  (cond
+    (nil? spec) (or (get @cache nil) (let [f (builtin)] (swap! cache assoc nil f) f))
+    (and (map? spec) (:bytes spec)) spec
+    :else
+    (or (get @cache spec)
+        (let [f (if (map? spec)
+                  (let [f (font (:name spec))]
+                    (if (:fallback spec) (assoc f :fallback (font (:fallback spec))) f))
+                  (parse (beer.fs/read-bytes (path-of spec))))]
+          (swap! cache assoc spec f)
+          f))))
+
+;; ── metrics ───────────────────────────────────────────────────────────────
+
+(defn line-height "Pixels from one line's top to the next's." [font]
+  (or (:line-h font) (:height font)))
+
+(defn ascent "Baseline below the line's top." [font]
+  (or (:ascent font) (:height font)))
+
+(defn lookup
+  "Glyph number for codepoint cp in font, or nil."
+  [font cp]
+  (let [u (:unicode font)]
+    (if u
+      (get u cp)
+      (let [g (- cp (:first font))] (when (and (>= g 0) (< g (:count font))) g)))))
 
 (defn glyph
   "Glyph number for codepoint cp, or the one for ? (or 0)."
   [font cp]
-  (let [u (:unicode font)
-        g (if u (get u cp) (let [g (- cp (:first font))] (when (and (>= g 0) (< g (:count font))) g)))]
+  (let [g (lookup font cp)]
     (cond g g
           (not= cp 63) (glyph font 63)
           :else 0)))
 
+(defn pick
+  "[font' glyph#] drawing codepoint cp: font's glyph, else its :fallback's,
+  else font's ?."
+  [font cp]
+  (let [g (lookup font cp)]
+    (if g
+      [font g]
+      (let [fb (:fallback font) g2 (when fb (lookup fb cp))]
+        (if g2 [fb g2] [font (glyph font cp)])))))
+
+(defn advance
+  "Pen advance of glyph g, in pixels."
+  [font g]
+  (let [a (:advances font)]
+    (if a (beer.bytes/u8 (:bytes font) (+ a g)) (or (:advance font) (:width font)))))
+
+(defn char-width "Advance of codepoint cp (fallback included)." [font cp]
+  (let [g (lookup font cp)]
+    (if g (advance font g) (let [[f g] (pick font cp)] (advance f g)))))
+
+(defn text-width
+  "Width of string s in pixels."
+  [font s]
+  (reduce (fn [w c] (+ w (char-width font (int c)))) 0 s))
+
+(defn fit
+  "How many leading characters of s fit in px pixels."
+  [font s px]
+  (let [n (count s)]
+    (loop [i 0 w 0]
+      (if (< i n)
+        (let [w2 (+ w (char-width font (int (nth s i))))]
+          (if (> w2 px) i (recur (inc i) w2)))
+        n))))
+
+(defn index-at
+  "The character boundary of s nearest to px pixels from its start."
+  [font s px]
+  (let [n (count s)]
+    (loop [i 0 w 0]
+      (if (< i n)
+        (let [cw (char-width font (int (nth s i)))]
+          (if (< px (+ w (quot cw 2))) i (recur (inc i) (+ w cw))))
+        n))))
+
+;; ── drawing ───────────────────────────────────────────────────────────────
+
 (defn draw-glyph-on!
-  "Glyph g at (x,y) of surface s (0: the screen) in fg on bg (nil:
-  transparent), each pixel scale x scale."
+  "Glyph g's cell at (x,y) of surface s (0: the screen) in fg on bg (nil:
+  transparent), each pixel scale x scale. (x,y) is the cell's corner, not
+  the pen: draw-on! places glyphs on a baseline."
   [s font x y g fg bg scale]
   (beer.gfx/blit-bits-on! s x y (:bytes font) (+ (:base font) (* g (:glyph-size font)))
                           (:width font) (:height font) (:stride font) scale fg bg))
 
 (defn draw-glyph! [font x y g fg bg scale] (draw-glyph-on! 0 font x y g fg bg scale))
 
-(defn draw!
-  "String s at (x,y); returns the x after it."
-  [font x y s fg bg scale]
-  (let [adv (* scale (:width font)) n (count s)]
+(defn draw-on!
+  "String s on surface surf (0: the screen) with its line's top-left at
+  (x,y), in fg on bg (nil: transparent; else each character's advance x
+  line height is filled), scaled; returns the x after it."
+  [surf font x y s fg bg scale]
+  (let [n (count s) base (+ y (* scale (ascent font))) lh (* scale (line-height font))]
     (loop [i 0 x x]
       (if (< i n)
-        (do (draw-glyph! font x y (glyph font (int (nth s i))) fg bg scale)
-            (recur (inc i) (+ x adv)))
+        (let [[f g] (pick font (int (nth s i)))
+              adv (* scale (advance f g))]
+          (when bg (beer.gfx/fill-rect-on! surf x y adv lh bg))
+          (draw-glyph-on! surf f (- x (* scale (or (:x-off f) 0)))
+                          (- base (* scale (or (:cell-ascent f) (ascent f))))
+                          g fg nil scale)
+          (recur (inc i) (+ x adv)))
         x))))
+
+(defn draw!
+  "String s at (x,y) on the screen; returns the x after it."
+  [font x y s fg bg scale]
+  (draw-on! 0 font x y s fg bg scale))

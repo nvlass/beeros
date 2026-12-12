@@ -80,7 +80,9 @@ beeros/
 │   ├── lineedit.beer  ← beer.lineedit: REPL line editor (history, completion)
 │   └── gfx.beer       ← beerlang drawing library
 ├── rootfs/            ← root filesystem contents (etc/init.beer, etc/beeros.edn, lib/, bin/)
-│   └── lib/beer/      ← term.beer (beer.term: VT100 emulator + REPL), font.beer (PSF fonts),
+│   ├── share/fonts/   ← .bfnt bitmap fonts (Terminus, Adobe Helvetica; licences beside them)
+│   └── lib/beer/      ← term.beer (beer.term: VT100 emulator + REPL), font.beer (beer.font:
+│                         .bfnt/PSF fonts by name, measuring, proportional text; docs/ui.md "Fonts"),
 │                         wm.beer (beer.wm: front over the running WM), wm/classic.beer (the WM),
 │                         ui.beer (beer.ui: windows of widgets, re-frame style),
 │                         ui/objects.beer (beer.ui.objects: handles, setters, listeners over beer.ui),
@@ -93,6 +95,7 @@ beeros/
 │                         files (file browser on beer.ui: menus, list, dialog),
 │                         files-obj (the same in beer.ui.objects)
 ├── scripts/qemu-drive.py ← scripted REPL + monitor/QMP input for QEMU tests
+├── scripts/bdf2font.py ← BDF → .bfnt (beer.font), for /share/fonts
 ├── scripts/net-bench.beer ← network stack hot-path costs, host and QEMU
 ├── scripts/net-smoke.beer ← raw-frame ARP + ping over virtio-net (make run NET=1)
 ├── scripts/net-arp.beer ← receivers + beer.arp against slirp

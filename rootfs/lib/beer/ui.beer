@@ -317,6 +317,33 @@
     (reset! me w)
     w))
 
+(defn prompt!
+  "A dialog asking for a line of text: :text (the question), :value (the
+  starting text), :ok (the button, \"OK\"), :title, :cols (30).
+  (on-choose s) runs with the text (Enter or the button) or nil
+  (Cancel, closing), in the dialog's task, then it closes."
+  [opts]
+  (let [me (atom nil)
+        f (or (:on-choose opts) (fn [v] nil))
+        lines (beer.string/split (get opts :text "") "\n")
+        view [:column {:id :dialog}
+              (vec (map (fn [[i l]] [:label {:id [:line i] :text l}]) (core/indexed lines)))
+              [:text {:id :input :bind [:input] :cols (get opts :cols 30) :on-submit [:choose :ok]}]
+              [:row {:id :buttons}
+               [:label {:id :gap :grow 1}]
+               [:button {:id :cancel :label "Cancel" :on-click [:choose nil]}]
+               [:button {:id :ok :label (get opts :ok "OK") :on-click [:choose :ok]}]]]
+        w (window! view {:title (get opts :title "") :center true :focus :input
+                         :app {:input (get opts :value "")}
+                         :on-close [:choose nil]
+                         :events {:choose (fn [app [_ v]]
+                                            (try (f (when v (:input app)))
+                                                 (catch e (warn "prompt: " (err-text e))))
+                                            (close! @me)
+                                            app)}})]
+    (reset! me w)
+    w))
+
 (defn ask
   "Show a dialog (opts as dialog!) and wait for the chosen value (nil if
   closed). Blocks the calling task: not from a window's own handlers."

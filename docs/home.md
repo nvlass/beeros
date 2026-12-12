@@ -1,7 +1,8 @@
 # Home: users, their files, their projects
 
-Status: design (2026-12-12); steps 1-3 built (`beer.user`, `~` paths,
-`/home/beer`, login at boot, owners, `~/history`, projects). Step 10 of docs/ui.md "Order of work".
+Status: steps 1-4 built (2026-12-12/13: `beer.user`, `~` paths,
+`/home/beer`, login at boot, owners, `~/history`, projects, the home
+window and the user picker); step 5, the "use" docs, open. Step 10 of docs/ui.md "Order of work".
 
 Someone sits down at beeros to write something. They need a place for
 it: their own namespaces, programs in progress, notes, their settings
@@ -234,6 +235,33 @@ Opened at login (and from the beer menu, "Home"). A beer.ui window:
   boot) overwrote each other's request: io-errors. One request per
   device now (`with-lock`, `lib/virtio_blk.beer`).
 
+## Built (step 4, 2026-12-13)
+
+`/lib/beer/home.beer` (`beer.home`), a beer.ui window:
+
+- **Projects** (`~/projects`): Run, Edit (the `:main` file in
+  beermacs), Pack (a dialog says where the tar went), New... (a
+  `beer.ui/prompt!` for the name, then `beer.pkg/new!`). Enter or a
+  double click runs one.
+- **Notes** (`~/notes`): Open in beermacs, New... (`.txt` added when the
+  name has no extension).
+- **Recent**: `~/recent.edn` through `beer.user/recent` and `recent!`
+  (beermacs calls it for every file it opens; any program may).
+- **Settings**: theme (applied at once), WM and clock offset (from the
+  next login), written with `beer.user/set-profile!`, which keeps the
+  profile's leading comment lines and writes one key per line.
+- REPL, Files, Help, Refresh; "Switch user..." opens the picker.
+- Not in it (decided 2026-12-13): a Programs list, since the bar's
+  Programs menu has them.
+
+Opening: at login (`/etc/init.beer`, unless the profile has `:home
+false`), the beer menu's "Home", Ctrl-Alt-Home. With no `:user` in
+`/etc/beeros.edn` the WM shows the picker instead: one button per user,
+"New user..." (`beer.user/add!`). Choosing someone is
+`beer.home/switch!`: this session's normal windows close, `login!`
+(their theme, `~/init.beer`), their Home opens. The WM keeps running;
+a different WM in their profile starts at the next boot.
+
 ## Order of work
 
 1. (done, above) `beer.user` (users.edn, current, home, `~` in
@@ -243,7 +271,7 @@ Opened at login (and from the beer menu, "Home"). A beer.ui window:
    in `~/history`.
 3. (done) Projects: directory packages in `beer.pkg`, `new!`, a ustar
    writer and `pack!`.
-4. The home window; the picker and "Switch user" in the bar WM.
+4. (done) The home window; the picker and "Switch user" in the bar WM.
 5. The "use" docs for all of it (TODO.md "Documentation in three
    parts").
 

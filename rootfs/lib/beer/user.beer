@@ -19,7 +19,7 @@
 (def home-root "/home")
 
 ;; Keys a profile may set; the rest of /etc/beeros.edn is the system's.
-(def personal-keys [:name :ui :console :keyboard])
+(def personal-keys [:name :ui :console :keyboard :home])
 
 (defonce session (atom nil))       ; {:user "beer" :home "/home/beer"}
 
@@ -81,6 +81,45 @@
 (defn display-name "The current user's :name (profile, users.edn), or the login." []
   (let [u (current)]
     (when u (or (:name (profile-of u)) (:name (info u)) u))))
+
+;; Writing the profile: its leading comment lines are kept, then the map,
+;; one top-level key per line.
+(defn profile-text [old m]
+  (let [head (take-while (fn [l] (s/starts-with? (s/trim l) ";")) (s/split (or old "") "\n"))
+        ks (sort-by str (keys m))]
+    (str (if (empty? head) "" (str (s/join "\n" head) "\n"))
+         "{" (s/join "\n " (map (fn [k] (str (pr-str k) " " (pr-str (get m k)))) ks)) "}\n")))
+
+(defn set-profile!
+  "Set the value at path ks (e.g. [:ui :theme]) in the current user's
+  ~/profile.edn; returns the new profile."
+  [ks v]
+  (let [u (current)]
+    (when (nil? u) (throw (ex-info "user: nobody is logged in" {:reason :no-user})))
+    (let [f (str (home-of u) "/profile.edn")
+          old (try (beer.fs/slurp f) (catch e nil))
+          m (assoc-in (or (read-edn f {}) {}) ks v)]
+      (beer.fs/spit! f (profile-text old m))
+      m)))
+
+;; ── recent files (~/recent.edn) ───────────────────────────────────────────
+
+(def recent-max 20)
+
+(defn recent "Files the current user opened lately, newest first." []
+  (if (current) (let [r (read-edn (path "recent.edn") [])] (if (vector? r) r [])) []))
+
+(defn recent!
+  "Note that path was opened (programs that open files call this); kept
+  in ~/recent.edn, the newest recent-max. Never throws."
+  [p]
+  (try
+    (when (current)
+      (let [p (beer.fs/expand p)
+            r (vec (take recent-max (cons p (filter (fn [x] (not= x p)) (recent)))))]
+        (beer.fs/spit! (path "recent.edn") (str (pr-str r) "\n"))
+        r))
+    (catch e nil)))
 
 ;; ── adding users ──────────────────────────────────────────────────────────
 

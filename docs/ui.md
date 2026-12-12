@@ -544,9 +544,9 @@ Next (planned 2026-12-12), each feeding the following:
    doc), next to the terminal `beer.help/browse`.
 9. (done: `beer.wm.bar`, docs/console.md "The menu-bar WM") A second WM: a top bar with a search field (help, packages, files),
    clock, window list. `:console {:wm {:ns ...}}` picks it.
-10. Home: users as profiles, `/home/<name>`, projects as directory
-    packages, a home window at login (design: docs/home.md); later the
-    editor's `*home*` buffer.
+10. (done 2026-12-13, docs/home.md) Home: users as profiles,
+    `/home/<name>`, projects as directory packages, a home window at
+    login; later the editor's `*home*` buffer.
 11. The graphics editor (TODO.md) on whichever model fits it better.
 
 ## Prior art

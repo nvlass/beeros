@@ -90,6 +90,7 @@ beeros/
 │                         ui/theme.beer (beer.ui.theme), ui/core.beer (beer.ui.core: widgets,
 │                         layout, events, painting; docs/ui.md), themes/ (classic, paper, bevel),
 │                         user.beer (beer.user: users as profiles, ~, login!; docs/home.md),
+│                         home.beer (beer.home: the home window at login, the user picker),
 │                         help.beer (beer.help: docs browser), help/window.beer (beer.help.window:
 │                         the graphical one, F1), search.beer (beer.search: ranked
 │                         search over names, docstrings, namespaces, packages, commands, docs),

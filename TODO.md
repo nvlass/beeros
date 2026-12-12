@@ -120,8 +120,15 @@ windows don't survive (their programs could, later). Step 10, home
 (docs/home.md): steps 1-2 done (`beer.user`, `~` paths, `/home/beer`,
 login at boot, file owners, `~/history`). History appends rewrite the
 file (~20 ms at 400 lines): a real append in beer.ext2 would fix it.
-Step 3 done: projects (directory packages, `new!`, `pack!`). Next:
-the home window and the user picker. Bar later: the focused program's
+Steps 3-4 done: projects (directory packages, `new!`, `pack!`), the
+home window (`beer.home`) and the user picker. Next: step 5, the "use"
+docs for users, homes and projects (most of the work ahead is docs:
+see "Documentation in three parts"), then step 11, the graphics editor.
+
+Menus as data (2026-12-13, the user's idea): the bar's menus (and
+Home's sections) read from EDN, `/etc/menus.edn` merged with
+`~/menus.edn` (`{:menu "Tools" :items [{:label "Notes" :run [beer.pkg/start "notes"]} ...]}`),
+so everyone can build their own menu without code. Bar later: the focused program's
 menus in the bar, desk accessories, desktop icons.
 
 - A widget library as a package (`beer.ui`?): buttons, lists, text

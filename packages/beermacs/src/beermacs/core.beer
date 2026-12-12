@@ -344,6 +344,7 @@
     (if existing
       (assoc ed :current existing)
       (let [text (try (beer.fs/slurp path) (catch e nil))]
+        (try (beer.user/recent! path) (catch e nil))   ; for the home window's Recent
         (message (add-buffer ed (b/new-buffer (basename path) (or text "") path))
                  (if text (str "Read " path) "(New file)"))))))
 

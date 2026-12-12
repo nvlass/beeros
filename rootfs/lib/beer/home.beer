@@ -1,0 +1,265 @@
+;; beer.home — the home window (docs/home.md): your projects, notes,
+;; recent files and settings, opened at login. And the user picker, at
+;; boot when /etc/beeros.edn names no :user, or from "Switch user".
+;;
+;;   (beer.home/open!)            ; the beer menu's "Home", Ctrl-Alt-Home
+;;   (beer.home/picker!)          ; who are you?
+;;   (beer.home/switch! "nikos")  ; close this session's windows, log in, Home
+;;
+;; Projects: Run (beer.pkg/start), Edit (its :main file in beermacs), Pack
+;; (beer.pkg/pack!), New... (beer.pkg/new!). Notes are ~/notes. Recent is
+;; ~/recent.edn (beer.user/recent!: beermacs adds what it opens).
+;; Settings write ~/profile.edn: the theme at once, the WM and clock at
+;; the next login. `:home false` in the profile: no Home at login.
+
+(ns beer.home
+  (:require [beer.ui :as ui] [beer.user :as user] [beer.string :as s]))
+
+(defonce current (atom nil))       ; the open home window
+(defonce picker (atom nil))        ; the open picker
+
+(def themes [["classic" 'beer.themes.classic] ["paper" 'beer.themes.paper] ["bevel" 'beer.themes.bevel]])
+(def wms [["bar" 'beer.wm.bar] ["classic" 'beer.wm.classic]])
+
+;; ── what it shows ─────────────────────────────────────────────────────────
+
+(defn project-items []
+  (vec (map (fn [[nm info]]
+              {:label (str nm (if (:version info) (str "  " (:version info)) ""))
+               :name nm :path (:path info) :main (:main info) :paths (:paths info)})
+            (sort-by first (filter (fn [[nm info]] (:project? info))
+                                   (try (beer.pkg/installed) (catch e {})))))))
+
+(defn note-items []
+  (let [d (user/path "notes")]
+    (vec (map (fn [n] {:label n :path (str d "/" n)})
+              (sort (filter (fn [n] (not (s/starts-with? n ".")))
+                            (try (beer.fs/ls d) (catch e []))))))))
+
+(defn short-path "path with the home as ~." [p]
+  (let [h (user/home)]
+    (if (and (not= h "/") (s/starts-with? p (str h "/"))) (str "~" (subs p (count h))) p)))
+
+(defn recent-items []
+  (vec (map (fn [p] {:label (short-path p) :path p}) (user/recent))))
+
+(defn label-of [pairs v] (or (some (fn [[l x]] (when (= x v) l)) pairs) (str v)))
+
+(defn settings []
+  (let [p (user/profile)]
+    {:theme (get-in p [:ui :theme] 'beer.themes.classic)
+     :wm (get-in p [:console :wm :ns] 'beer.wm.classic)
+     :clock (str (get-in p [:console :wm :clock-offset] 0))}))
+
+(defn refresh [app]
+  (merge app {:user (user/display-name) :projects (project-items) :notes (note-items)
+              :recent (recent-items) :n (inc (get app :n 0))}
+         (settings)))
+
+;; ── doing things ──────────────────────────────────────────────────────────
+
+(defn err-text [e] (if (map? e) (str (:message e)) (pr-str e)))
+
+(defn trying
+  "Run f; on an error, say so in a dialog."
+  [what f]
+  (try (f) (catch e (ui/dialog! {:title what :text (err-text e)}))))
+
+(defn edit! [path] (beer.pkg/start "beermacs" path))
+
+(defn main-file
+  "The source file of a project item's :main namespace."
+  [it]
+  (when (:main it)
+    (str (:path it) "/" (first (or (:paths it) ["src"])) "/"
+         (s/replace (s/replace (str (:main it)) "." "/") "-" "_") ".beer")))
+
+(defn selected [app list-k sel-k]
+  (let [i (get app sel-k) xs (get app list-k)]
+    (when (and i (< i (count xs))) (nth xs i))))
+
+(defn set-setting! [ks v]
+  (trying "Settings" (fn [] (user/set-profile! ks v))))
+
+(def events
+  {:home/refresh (fn [app _] (refresh app))
+   :home/run     (fn [app _]
+                   (let [it (selected app :projects :psel)]
+                     (when it (trying "Run" (fn [] (beer.pkg/start (:name it)))))
+                     app))
+   :home/edit    (fn [app _]
+                   (let [it (selected app :projects :psel)]
+                     (when it (trying "Edit" (fn [] (edit! (main-file it)))))
+                     app))
+   :home/pack    (fn [app _]
+                   (let [it (selected app :projects :psel)]
+                     (when it
+                       (trying "Pack" (fn [] (let [t (beer.pkg/pack! (:name it))]
+                                               (ui/dialog! {:title "Pack"
+                                                            :text (str "Wrote " t "\nEveryone can start it now.")})))))
+                     app))
+   :home/new-project
+   (fn [app _]
+     (let [w ui/*window*]
+       (ui/prompt! {:title "New project" :text "Name (a-z, 0-9, -):" :ok "Create"
+                    :on-choose (fn [nm]
+                                 (when (and nm (not= nm ""))
+                                   (trying "New project"
+                                           (fn [] (beer.pkg/new! nm)
+                                             (ui/dispatch! w [:home/refresh])))))}))
+     app)
+   :home/open    (fn [app [_ it]] (when (:path it) (trying "Open" (fn [] (edit! (:path it))))) app)
+   :home/open-note (fn [app _]
+                     (let [it (selected app :notes :nsel)]
+                       (when it (trying "Open" (fn [] (edit! (:path it)))))
+                       app))
+   :home/new-note
+   (fn [app _]
+     (let [w ui/*window*]
+       (ui/prompt! {:title "New note" :text "File name in ~/notes:" :ok "Create"
+                    :on-choose (fn [nm]
+                                 (when (and nm (not= nm ""))
+                                   (trying "New note"
+                                           (fn []
+                                             (let [nm (if (s/includes? nm ".") nm (str nm ".txt"))
+                                                   p (user/path (str "notes/" nm))]
+                                               (when (not (beer.fs/exists? p)) (beer.fs/spit! p ""))
+                                               (ui/dispatch! w [:home/refresh])
+                                               (edit! p))))))}))
+     app)
+   :home/theme   (fn [app [_ t]]
+                   (set-setting! [:ui :theme] t)
+                   (trying "Theme" (fn [] (beer.ui.theme/use! t)))
+                   (assoc app :theme t))
+   :home/wm      (fn [app [_ n]] (set-setting! [:console :wm :ns] n) (assoc app :wm n))
+   :home/clock   (fn [app _]
+                   (let [v (try (read-string (s/trim (:clock app))) (catch e nil))]
+                     (if (int? v)
+                       (do (set-setting! [:console :wm :clock-offset] v) app)
+                       (do (ui/dialog! {:title "Clock" :text "Minutes from UTC: a whole number, e.g. 120 or -300."})
+                           app))))
+   :home/repl    (fn [app _] (beer.wm/open! {}) app)
+   :home/files   (fn [app _] (trying "Files" (fn [] (beer.pkg/start "files"))) app)
+   :home/help    (fn [app _] (trying "Help" (fn [] (require 'beer.help.window) ((eval 'beer.help.window/open!)))) app)
+   :home/switch  (fn [app _] (spawn (fn [] ((eval 'beer.home/picker!)))) app)})
+
+;; ── the window ────────────────────────────────────────────────────────────
+
+(defn choice-row [id label pairs current ev note]
+  (vec (concat [:row {:id id :padding 0}
+                [:label {:id [id :label] :text (str label ": " (label-of pairs current))}]
+                [:label {:id [id :gap] :grow 1}]]
+               (map (fn [[l v]] [:button {:id [id l] :label l :on-click [ev v]}]) pairs)
+               (if note [[:label {:id [id :note] :text note}]] []))))
+
+(defn view [app]
+  [:column {:id :root}
+   [:row {:id :head :padding 0}
+    [:label {:id :who :text (str "Home of " (:user app) "    ~ is " (user/home)) :grow 1}]
+    [:button {:id :switch :label "Switch user..." :on-click [:home/switch]}]]
+   [:row {:id :main :padding 0 :grow 1}
+    [:column {:id :left :padding 0 :grow 1}
+     [:label {:id :p-title :text "Projects"}]
+     [:list {:id :projects :key [:p (:n app)] :items (:projects app) :bind [:psel] :cols 30 :rows 6
+             :on-activate [:home/run]}]
+     [:row {:id :p-buttons :padding 0}
+      [:button {:id :run :label "Run" :on-click [:home/run] :disabled? (nil? (:psel app))}]
+      [:button {:id :edit :label "Edit" :on-click [:home/edit] :disabled? (nil? (:psel app))}]
+      [:button {:id :pack :label "Pack" :on-click [:home/pack] :disabled? (nil? (:psel app))}]
+      [:label {:id :p-gap :grow 1}]
+      [:button {:id :new-project :label "New..." :on-click [:home/new-project]}]]
+     [:label {:id :r-title :text "Recent"}]
+     [:list {:id :recent :key [:r (:n app)] :items (:recent app) :cols 30 :rows 6 :on-activate [:home/open]}]]
+    [:column {:id :right :padding 0 :grow 1}
+     [:label {:id :n-title :text "Notes"}]
+     [:list {:id :notes :key [:n (:n app)] :items (:notes app) :bind [:nsel] :cols 30 :rows 6
+             :on-activate [:home/open]}]
+     [:row {:id :n-buttons :padding 0}
+      [:button {:id :open-note :label "Open" :on-click [:home/open-note] :disabled? (nil? (:nsel app))}]
+      [:label {:id :n-gap :grow 1}]
+      [:button {:id :new-note :label "New..." :on-click [:home/new-note]}]]
+     [:label {:id :s-title :text "Settings"}]
+     (choice-row :theme "Theme" themes (:theme app) :home/theme nil)
+     (choice-row :wm "WM" wms (:wm app) :home/wm nil)
+     [:row {:id :clock-row :padding 0}
+      [:label {:id :clock-label :text "Clock: minutes from UTC"}]
+      [:label {:id :clock-gap :grow 1}]
+      [:text {:id :clock :bind [:clock] :cols 6 :on-submit [:home/clock]}]
+      [:button {:id :clock-set :label "Set" :on-click [:home/clock]}]]
+     [:label {:id :s-note :text "WM and clock: from the next login."}]]]
+   [:row {:id :foot :padding 0}
+    [:button {:id :repl :label "REPL" :on-click [:home/repl]}]
+    [:button {:id :files :label "Files" :on-click [:home/files]}]
+    [:button {:id :help :label "Help" :on-click [:home/help]}]
+    [:label {:id :f-gap :grow 1}]
+    [:button {:id :reload :label "Refresh" :on-click [:home/refresh]}]]])
+
+(defn open!
+  "Open the home window, or bring it to the front (and refresh it)."
+  []
+  (when (nil? (user/current))
+    (throw (ex-info "home: nobody is logged in (beer.user/login!)" {:reason :no-user})))
+  (let [w @current]
+    (if (and w (get @ui/windows (:id w)))
+      (do (beer.wm/focus! (:id w)) (ui/dispatch! w [:home/refresh]) w)
+      (let [w (ui/window! view {:title "Home" :center true :focus :projects
+                                :events events :app (refresh {:psel nil :nsel nil})})]
+        (reset! current w)
+        w))))
+
+;; ── users: the picker, switching ──────────────────────────────────────────
+
+(defn session-windows
+  "The normal (not top-layer) windows: what a session closes."
+  []
+  (filter (fn [w] (not= :top (:layer w))) (:windows @beer.wm/state)))
+
+(defn switch!
+  "Close this session's windows, log login in (their theme, ~/init.beer),
+  open their Home (unless their profile says :home false)."
+  [login]
+  (doseq [w (session-windows)] (try (beer.wm/close! (:id w)) (catch e nil)))
+  (reset! current nil)
+  (user/login! login)
+  (when (not= false (:home (user/profile))) (open!))
+  login)
+
+(defn picker-view [app]
+  (vec (concat [:column {:id :root}
+                [:label {:id :q :text "Who are you?"}]]
+               (map (fn [[login info]]
+                      [:button {:id [:u login]
+                                :label (str (or (:name info) login)
+                                            (if (= login (user/current)) "  (now)" ""))
+                                :on-click [:pick/user login]}])
+                    (sort-by first (:users app)))
+               [[:row {:id :foot :padding 0}
+                 [:button {:id :new :label "New user..." :on-click [:pick/new]}]
+                 [:label {:id :gap :grow 1}]]])))
+
+(def picker-events
+  {:pick/user (fn [app [_ login]]
+                (spawn (fn [] (switch! login)))
+                (ui/dispatch! ui/*window* [:ui/close])
+                app)
+   :pick/new  (fn [app _]
+                (let [w ui/*window*]
+                  (ui/prompt! {:title "New user" :text "Login (a-z first, then a-z 0-9 - _):" :ok "Add"
+                               :on-choose (fn [login]
+                                            (when (and login (not= login ""))
+                                              (trying "New user"
+                                                      (fn [] (user/add! login)
+                                                        (ui/dispatch! w [:pick/added])))))}))
+                app)
+   :pick/added (fn [app _] (assoc app :users (user/users)))})
+
+(defn picker!
+  "A window listing the users: choosing one switches to them (switch!)."
+  []
+  (let [w @picker]
+    (if (and w (get @ui/windows (:id w)))
+      (do (beer.wm/focus! (:id w)) w)
+      (let [w (ui/window! picker-view {:title "beeros" :center true
+                                       :events picker-events :app {:users (user/users)}})]
+        (reset! picker w)
+        w))))

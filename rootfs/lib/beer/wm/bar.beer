@@ -124,12 +124,14 @@
   (cond
     (= id :m-beer)
     [{:label "About beeros" :event [:bar/about]}
+     {:label "Home" :event [:bar/home]}
      {:label "Help  (F1)" :event [:bar/help]}
      {:label "New terminal" :event [:bar/terminal]}
      {:label "Files" :event [:bar/run "files"]}
      {:label "Theme: classic" :event [:bar/theme 'beer.themes.classic]}
      {:label "Theme: paper" :event [:bar/theme 'beer.themes.paper]}
-     {:label "Theme: bevel" :event [:bar/theme 'beer.themes.bevel]}]
+     {:label "Theme: bevel" :event [:bar/theme 'beer.themes.bevel]}
+     {:label "Switch user..." :event [:bar/switch]}]
     (= id :m-programs)
     (let [inst (try (beer.pkg/installed) (catch e {}))
           ps (sort (keys inst))]
@@ -173,6 +175,13 @@
         m (rem (quot t 60) 60) h (rem (quot t 3600) 24)]
     (str (if (< h 10) "0" "") h ":" (if (< m 10) "0" "") m)))
 
+(defn open-home!
+  "Home if someone is logged in, else the user picker."
+  []
+  (try (require 'beer.home)
+       (if (beer.user/current) ((eval 'beer.home/open!)) ((eval 'beer.home/picker!)))
+       (catch e (println (str "[beeros] home: " (if (map? e) (:message e) (pr-str e)))))))
+
 (def events
   {:bar/menu     (fn [app [_ id]]
                    (let [[x _ _ _] (layout-rect id) me ui/*window*]
@@ -213,6 +222,8 @@
                                            "F1 for help, or type in the search box.")})
                    app)
    :bar/help     (fn [app _] (beer.help.window/open!) app)
+   :bar/home     (fn [app _] (spawn (fn [] (open-home!))) app)
+   :bar/switch   (fn [app _] (spawn (fn [] (require 'beer.home) ((eval 'beer.home/picker!)))) app)
    :bar/terminal (fn [app _] (c/open! {}) app)
    :bar/run      (fn [app [_ p]] (beer.pkg/start p) app)
    :bar/theme    (fn [app [_ t]] (beer.ui.theme/use! t) app)
@@ -278,6 +289,8 @@
     (when (and (:down? ev) @bar)
       (cond (and (= k :f10) (empty? m))
             (do (ui/dispatch! @bar [:bar/menu :m-beer]) true)
+            (and (= k :home) (contains? m :ctrl) (contains? m :alt))
+            (do (spawn (fn [] (open-home!))) true)
             (and (= k :space) (contains? m :ctrl) (contains? m :alt))
             (do (c/focus! (:id @bar))
                 (ui/dispatch! @bar [:bar/escape])

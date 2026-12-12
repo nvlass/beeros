@@ -58,5 +58,14 @@
   (require 'beer.term)
   (def term (beer.term/start-repl! (if (map? term-opts) term-opts {}))))
 
+;; Under the WM: the logged-in user's Home (unless their profile says
+;; :home false), or with nobody logged in, the user picker (beer.home)
+(when (and wm-opts (gfx?))
+  (try (require 'beer.home)
+       (if (beer.user/current)
+         (when (not= false (:home settings)) (beer.home/open!))
+         (beer.home/picker!))
+       (catch e (println (str "[beeros] home: " (if (map? e) (:message e) (pr-str e)))))))
+
 ;; The user's own setup, now that the screen is up
 (beer.user/run-init!)

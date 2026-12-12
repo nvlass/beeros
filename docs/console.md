@@ -305,7 +305,7 @@ taking the keyboard unless you click the search box).
 
 | | |
 |---|---|
-| **beer** | About, Help (F1), New terminal, Files, themes |
+| **beer** | About, Home (Ctrl-Alt-Home), Help (F1), New terminal, Files, themes, Switch user (docs/home.md) |
 | **Programs** | the installed packages (`beer.pkg/start`) |
 | **Windows** | the open windows (raise one), close the front one |
 | search box | `beer.search` as you type: a list of results drops down; Enter opens the first, Down goes into the list. A program starts, a command runs in a terminal, anything else opens in the help window |

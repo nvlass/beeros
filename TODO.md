@@ -69,7 +69,7 @@ limit.
 ### WM and widgets
 
 The contract a WM keeps is in docs/console.md "Writing another WM".
-Design for themes, the widget libraries (data and Swing-style models)
+Design for themes, the widget libraries (data and object models)
 and a swappable WM: docs/ui.md.
 
 Done (2026-12-11): step 1 of docs/ui.md — `beer.ui.theme` (themes in

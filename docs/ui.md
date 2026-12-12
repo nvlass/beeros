@@ -13,7 +13,7 @@ Goals:
   libraries (packages), not part of the WM.
 - More than one **programming model** over the same widgets: a data one
   (re-frame / Elm: state is a value, handlers are pure) and an object
-  one (Swing: components you hold and mutate, listeners). Same look,
+  one (Swing-style: components you hold and mutate, listeners). Same look,
   same behaviour; they differ only in how a program holds state.
 - A **swappable WM**, chosen in `/etc/beeros.edn`.
 
@@ -26,7 +26,7 @@ Goals:
 | `beer.ui.theme` | the look: colours, fonts, metrics, painters | new |
 | `beer.ui.core` | geometry, layout, hit testing, focus order, painting, damage, text editing | new |
 | `beer.ui` (A) | the data model: one value per window, pure handlers, messages | new |
-| `beer.ui.swing` (B) | the object model: component handles, setters, listeners, over A's store | new, after A |
+| `beer.ui.objects` (B) | the object model: component handles, setters, listeners, as an A app | new, after A |
 | apps | | |
 
 Nothing below `beer.ui.core` knows about widgets; nothing in A or B
@@ -388,40 +388,57 @@ case.
    and `:b2` repaints released.
 5. Listeners (library B) run last, after the state is committed.
 
-## Library B: the object model (`beer.ui.swing`)
+## Library B: the object model (`beer.ui.objects`)
 
-The same widgets, held and changed like Swing components:
+The same widgets, held and changed like objects: an API in the style of
+Swing (handles, setters, listeners) over library A. Named for what it
+is rather than after Java's toolkit, whose API it doesn't copy.
 
 ```clojure
-(def f  (frame "Hello" 240 100))
-(def tf (text-field))
+(def f  (frame "Hello"))
+(def tf (text-field {:cols 16}))
 (def ok (button "OK"))
 (add! f (column tf (row ok (button "Cancel"))))
 (on-action! ok (fn [e] (println "hello" (text tf))))
 (show! f)
 ```
 
-**B is an API over A's store, not a second engine.** A component is a
-handle `{:window w :id id}`: `(text tf)` reads the widget's value from
-the window's state, `(set-text! tf "x")` and `(add! ...)` send the change
-to the window task's `:inbox`, and listeners are kept by id beside the
-state. Dispatch is A's: when a widget's handler emits a message, the
-window task commits the new state and then calls the listeners
-registered for that id and message, outside any update. So:
+**A frame is an A window; B is an A app.** Its app state holds the
+components as data, and its view fn turns them into the usual tree:
 
-- Layout, routing, painting, the theme and the widget kinds are shared:
-  an A widget and a B component look and behave the same, and can sit in
-  one window.
-- What B adds is identity and mutation: handles you keep, setters,
-  listeners. Listeners run after the state they react to is committed,
-  so a listener that calls a setter queues another update instead of
-  changing state halfway through dispatch (Swing's "on the event
-  thread" rule, here "in the window task, between updates").
+```clojure
+{:objects/root :c1
+ :objects/components {:c1 {:kind :column :children [:c2 :c3]}
+                      :c2 {:kind :text}
+                      :c3 {:kind :button :label "OK" :on-click [:objects/action :c3]}}
+ :objects/values {:c2 "bob"}}       ; text fields, checkboxes, lists bind here
+```
 
-The alternative, B as its own engine with one atom per component and
-dispatch walking atoms, would duplicate routing and repaint logic and
-lose the "A and B in one window" property. Possible later if B ever
-needs something A's store can't hold.
+- A component is a handle `{:frame f :id :c3}`. Getters (`text`,
+  `checked?`, `selected`) read the frame's committed state.
+- Setters (`set-text!`, `set-enabled!`, `set-label!`, `add!`, `remove!`)
+  are B's own events, `dispatch!`ed to the frame; its handlers change
+  the component data and A redraws the view.
+- Listeners (`on-action!`, `on-change!`, `on-select!`) are plain fns in
+  an atom beside the state (so the state stays printable); B's event
+  handlers call them, in the frame's task.
+
+**Setters and tasks.** One task owns a frame's state, so a setter called
+from another task (the REPL) sends the change and waits until the frame
+has applied it: `(set-text! tf "x") (text tf)` gives "x", as in Swing.
+A setter called from a listener, already in the frame's task, only
+queues the change (waiting there would deadlock); it is applied right
+after the listener's event. Swing's "only on the event thread" rule,
+turned around: anywhere, but changes from inside are applied in order.
+
+Consequences:
+
+- Same widget kinds, behaviour and themes as A: B adds no kinds, only
+  names and holds them.
+- A's tools work on B frames: `beer.ui/state`, `dispatch!`, `watch`; a
+  B program can be inspected as data.
+- Mixing is one way: a B frame can hold plain hiccup (`(hiccup [...])`),
+  an A window can't hold B components (there would be no handles).
 
 ## A swappable WM
 
@@ -449,7 +466,7 @@ needs something A's store can't hold.
    `beer.fs`: list, scroll, buttons) to shake out the model.
 4. More widgets: list, scroll, checkbox, menu, dialog; a second theme to
    prove the look really swaps.
-5. `beer.ui.swing` (B) over A's store, with the same demo rewritten in
+5. `beer.ui.objects` (B) as an A app, with the same demo rewritten in
    it.
 6. The graphics editor (TODO.md) on whichever model fits it better.
 

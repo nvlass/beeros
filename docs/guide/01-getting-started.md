@@ -130,3 +130,5 @@ Each step is a file you can read: `/etc/init.beer`, `/etc/beeros.edn`,
 `/lib/beer/user.beer`, `/lib/beer/wm/bar.beer`. The design notes behind
 them: [home.md](../home.md) (users, homes, projects) and
 [console.md](../console.md) (terminals, the window managers).
+
+Next: [2. The REPL](02-the-repl.md).

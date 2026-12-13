@@ -11,9 +11,11 @@ help browsers list it first and follow `[..](x.md)` links). Chapters,
 each with a part for programmers:
 
 1. Getting started — written (2026-12-13).
-2. The REPL: line editor, history, interrupting, help and search.
-3. Files and notes: `~`, Files, beermacs.
-4. Making it yours: `profile.edn`, `init.beer`, themes, keyboard, users.
+2. The REPL — written (2026-12-13).
+3. Files and notes — written (2026-12-13; Files now opens files in
+   beermacs and starts at `~`).
+4. Making it yours — written (2026-12-13). `:keyboard {:layout ...}` is
+   read by nothing yet: only the US layout (`beer.input/layout`).
 5. Your first program — written (2026-12-13).
 6. Windows of widgets: beer.ui step by step.
 7. Drawing: canvases, a small game.

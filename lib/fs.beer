@@ -244,14 +244,14 @@
         st (when (beer.string/includes? path ".tar/") (split-tar path))]
     (if st (tar-op k path (first st) (second st)) (op k path))))
 
-(defn ls         [path] (path-op :ls path))
-(defn slurp      [path] (path-op :slurp path))
-(defn read-bytes [path] (path-op :read-bytes path))
-(defn stat       [path] (path-op :stat path))
-(defn lstat      [path] (path-op :lstat path))
-(defn readlink   [path] (op :readlink path))
+(defn ls "Names in the directory at path (~ is your home; inside a .tar too)." [path] (path-op :ls path))
+(defn slurp "The file at path as a string." [path] (path-op :slurp path))
+(defn read-bytes "The file at path as a ByteBuffer." [path] (path-op :read-bytes path))
+(defn stat "A map about path (:type :file or :dir, :size, :mtime ...); follows symlinks." [path] (path-op :stat path))
+(defn lstat "stat, but a symbolic link is described itself." [path] (path-op :lstat path))
+(defn readlink "The target of the symbolic link at path." [path] (op :readlink path))
 
-(defn exists? [path]
+(defn exists? "Is there a file or directory at path?" [path]
   (try (stat path) true (catch e false)))
 
 ;; ── beerlang's file system hook ──────────────────────────────────────────

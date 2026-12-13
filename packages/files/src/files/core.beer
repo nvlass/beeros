@@ -1,9 +1,9 @@
 ;; files — a file browser on beer.ui (docs/ui.md, library A's demo)
 ;;
 ;; A list of the directory: click to select, click again (or Enter) to
-;; open a directory or see a file's size and first line in a dialog. ".."
-;; goes up; type a path and Enter to go there. Menus: File (Up, Close),
-;; View (themes). "Directories first" sorts.
+;; open a directory, or a file in the editor (beermacs). ".." goes up;
+;; type a path and Enter to go there. Menus: File (Up, Home, Root,
+;; Info..., Close), View (themes). "Directories first" sorts.
 
 (ns files.core
   (:require [beer.ui :as ui]))
@@ -46,19 +46,31 @@
     (str path "\n" (:size st) " bytes\n"
          (if (> (count line) 40) (str (subs line 0 40) "...") line))))
 
+(defn home "The user's home, or / with nobody logged in." []
+  (try (beer.fs/expand "~") (catch e "/")))
+
+(defn selected [app] (get (sorted app) (:sel app)))
+
 (def events
   {:open  (fn [app [_ e]]
             (let [p (join (:path app) (:name e))]
               (if (:dir? e)
                 (go app p)
-                (do (ui/dialog! {:title (:name e) :text (file-info p)}) app))))
+                (do (beer.pkg/start "beermacs" p) app))))
+   :info  (fn [app _]
+            (let [e (selected app)]
+              (when e (ui/dialog! {:title (:name e) :text (file-info (join (:path app) (:name e)))}))
+              app))
    :up    (fn [app _] (go app (parent (:path app))))
    :go    (fn [app [_ path]] (go app path))
+   :home  (fn [app _] (go app (home)))
    :theme (fn [app [_ t]] (beer.ui.theme/use! t) app)})
 
 (def file-menu
   [{:label "Up" :event [:up]}
-   {:label "Home" :event [:go "/"]}
+   {:label "Home" :event [:home]}
+   {:label "Root" :event [:go "/"]}
+   {:label "Info..." :event [:info]}
    {:label "Close" :event [:ui/close]}])
 
 (def view-menu
@@ -82,9 +94,9 @@
     [:label {:id :status :text (:status app)}]]])
 
 (defn -main
-  "Open the browser at path (default /)."
+  "Open the browser at path (default: your home)."
   [& args]
-  (let [path (or (first args) "/")]
+  (let [path (or (first args) (home))]
     (ui/window! view {:title "files" :events events :focus [:list path]
                       :app (go {:dirs-first? true} path)}))
   nil)

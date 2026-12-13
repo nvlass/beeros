@@ -2,23 +2,26 @@
 
 ## Soon-ish
 
-### Documentation in three parts: design, use, develop
+### Documentation: the guide
 
-Asked 2026-12-12. Now every `docs/*.md` is copied flat to `/share/doc`.
-Split them (on the disk image at least, `/share/doc/{design,use,develop}`)
-and let the help browsers show the three:
+Decided 2026-12-13: docs come before the editor. The design notes stay
+in `docs/*.md` (links to them are everywhere); a guide for users and
+programmers goes in `docs/guide/` (copied to `/share/doc/guide`; the
+help browsers list it first and follow `[..](x.md)` links). Chapters,
+each with a part for programmers:
 
-- **design**: why and how things are built (the current docs: ui.md,
-  network.md, filesystem.md, ...).
-- **use**: everyday tasks, short and task-first: bring up a network
-  interface, edit a local file, run a program or package, switch the
-  theme, find help. Written for the WM we have and kept after a full
-  WM arrives (they say how to do it from the REPL too).
-- **develop**: writing an app on beer.ui / beer.ui.objects, making a
-  package, a theme, a WM, a driver; customising `/etc`, reloading.
+1. Getting started — written (2026-12-13).
+2. The REPL: line editor, history, interrupting, help and search.
+3. Files and notes: `~`, Files, beermacs.
+4. Making it yours: `profile.edn`, `init.beer`, themes, keyboard, users.
+5. Your first program — written (2026-12-13).
+6. Windows of widgets: beer.ui step by step.
+7. Drawing: canvases, a small game.
+8. Under the hood: a map into the design notes.
 
-beer.search's `:doc` source and beer.help's home page then list them by
-part. Start by sorting what exists and writing two or three "use" pages.
+Every example is run in QEMU while writing. Then: trim the "how to
+use" parts out of the design notes; images in the help window
+(`beer.image` reads BMP; the guide's PNGs are for GitHub readers).
 
 ### Browsable documentation: next steps
 
@@ -121,11 +124,8 @@ windows don't survive (their programs could, later). Step 10, home
 login at boot, file owners, `~/history`). History appends rewrite the
 file (~20 ms at 400 lines): a real append in beer.ext2 would fix it.
 Steps 3-4 done: projects (directory packages, `new!`, `pack!`), the
-home window (`beer.home`) and the user picker. Next: step 11, the
-graphics editor (an Emacs prototype). Then step 5 of docs/home.md, the
-"use" docs for users, homes and projects (moved after the editor,
-2026-12-13; most of the work ahead is docs: see "Documentation in three
-parts").
+home window (`beer.home`) and the user picker. Next: the guide
+("Documentation: the guide"), then step 11, the graphics editor.
 
 Menus as data (2026-12-13, the user's idea): the bar's menus (and
 Home's sections) read from EDN, `/etc/menus.edn` merged with
@@ -144,6 +144,17 @@ Next to beermacs (which stays the small, hackable one): draws straight
 into a `beer.wm` surface — fonts, colours, split views, mouse — on the
 same text model (`beermacs.buffer`). Fonts are there (Terminus for
 code, Helvetica for UI text; `beer.font`).
+
+Plan (2026-12-13): one editor instance, Zmacs-style (opening a file
+brings it to the front); plain click opens it, beermacs stays the
+console editor, sharing `beermacs.buffer` only (no live shared buffers
+between the two). Spike measured in QEMU (960x608, Terminus 16): a full
+redraw 44 ms, a line 1.5 ms, a one-line scroll (`copy-rect-on!`) 5.7 ms,
+`show!` 7.6 ms (it copies the whole canvas twice: a `show-rect!` of the
+changed rows would take keystrokes to ~2 ms). No native text call
+needed. Then: display, mouse, split windows; stop for feedback.
+Also ask beerlang for backtraces inspectable after an error (the
+Lisp-machine feel is more the debugger than the editor).
 
 ### Actors and named channels
 

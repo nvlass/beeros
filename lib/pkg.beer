@@ -131,9 +131,29 @@
         (throw (ex-info (str "pkg: no package " x " on " (pr-str @pkg-path))
                         {:package x :reason :not-installed})))))
 
+;; A project's namespaces are reloaded by run when their files changed
+;; since run last saw them: edit, save, Run again.
+(defonce stamps (atom {}))   ; source file -> [mtime size]
+
+(defn stamp [p] (let [st (beer.fs/stat p)] [(:mtime st) (:size st)]))
+
+(defn refresh!
+  "Reload the loaded namespaces whose files are under project directory
+  dir and changed since refresh! last looked; note the others' stamps."
+  [dir]
+  (let [prefix (str dir "/")]
+    (doseq [k (keys beer.core/*loaded-libs*)]
+      (let [ns (symbol (name k))
+            f (try (beer.reload/file-for ns) (catch e nil))]
+        (when (and f (beer.string/starts-with? f prefix))
+          (let [s (try (stamp f) (catch e nil)) old (get @stamps f)]
+            (when (and old s (not= old s)) (beer.reload/ns! ns))
+            (swap! stamps assoc f s)))))))
+
 (defn run
   "Require the package's :main namespace and call its -main with args (or
-  the beer.edn :args when none are given)."
+  the beer.edn :args when none are given). For a project (a directory),
+  namespaces whose files changed since the last run are loaded again."
   [x & args]
   (let [tar  (find-package x)
         edn  (project tar)
@@ -143,7 +163,9 @@
     (doseq [lp (load-paths tar edn)]
       (when (not (some (fn [d] (= d lp)) beer.core/*load-path*))
         (def beer.core/*load-path* (conj (vec beer.core/*load-path*) lp))))
+    (when (project-dir? tar) (refresh! tar))
     (require main)
+    (when (project-dir? tar) (refresh! tar))
     (apply (eval (symbol (str main "/-main")))
            (if (empty? args) (or (:args edn) []) args))))
 
@@ -198,8 +220,8 @@
 (defn template-core [nm]
   (str "(ns " nm ".core\n"
        "  (:require [beer.ui :as ui]))\n\n"
-       ";; " nm ": started by (beer.pkg/start \"" nm "\"). Edit, then\n"
-       ";; (beer.reload/ns! '" nm ".core) and start it again.\n\n"
+       ";; " nm ": started by (beer.pkg/start \"" nm "\") or Home's Run.\n"
+       ";; Edit, save, and Run again: the files you changed are reloaded.\n\n"
        "(defn view [app]\n"
        "  [:column {:id :root}\n"
        "   [:label {:id :hello :text (str \"Hello from \" (:name app) \"!\")}]\n"

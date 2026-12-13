@@ -174,7 +174,7 @@ $(DISK_IMG): Makefile $(shell find rootfs packages docs lib -type f) $(patsubst 
 	  mkdir -p $(ROOTFS_STAGE)/lib/beer/$$(dirname $$l) && \
 	  cp $(BEER_ROOT)/lib/beer/$$l.beer $(ROOTFS_STAGE)/lib/beer/$$l.beer || exit 1; \
 	done
-	mkdir -p $(ROOTFS_STAGE)/share/doc && cp docs/*.md $(ROOTFS_STAGE)/share/doc/
+	mkdir -p $(ROOTFS_STAGE)/share/doc/guide && cp docs/*.md $(ROOTFS_STAGE)/share/doc/ && cp docs/guide/*.md $(ROOTFS_STAGE)/share/doc/guide/
 	cp lib/*.beer $(ROOTFS_STAGE)/lib/beer/
 	for p in $(PACKAGES); do \
 	  $(PKG_TAR) -cf $(ROOTFS_STAGE)/pkg/$$p.tar -C packages/$$p beer.edn \

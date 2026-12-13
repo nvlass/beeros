@@ -126,17 +126,39 @@
                     (when (and ns (lookup* ns nm)) [:name ns nm])))
           (filter odd? (range (count parts))))))
 
+(defn resolve-page
+  "Page path rel, relative to the directory parts dir ([\"guide\"] or []):
+  ../ goes up."
+  [dir rel]
+  (if (s/starts-with? rel "../")
+    (resolve-page (vec (butlast dir)) (subs rel 3))
+    (s/join "/" (conj (vec dir) rel))))
+
+(defn md-links
+  "The pages that [text](file.md) links in a line of page f point to, as
+  targets (relative to f's directory)."
+  [f line]
+  (let [dir (butlast (s/split f "/"))]
+    (keep (fn [p] (let [t (first (s/split (first (s/split p ")")) "#"))]
+                    (when (and (s/ends-with? t ".md") (not (s/includes? t "://")))
+                      [:doc (resolve-page dir t)])))
+          (rest (s/split line "](")))))
+
 (defn page [target w]
   (let [k (first target)]
     (cond
       (= k :home)
       {:title "beeros help"
-       :lines (vec (concat [["Namespaces (RET to open):" nil]]
+       :lines (vec (concat [["The guide (start here):" nil]]
+                           (map (fn [f] [(str "  " (or (beer.search/page-title f) f)) [:doc f]])
+                                (beer.search/guide-pages))
+                           [["" nil] ["Namespaces (RET to open):" nil]]
                            (map (fn [n] [(str "  " n "  (" (count (publics n)) ")") [:ns n]]) (namespaces))
                            [["" nil] ["Available, not loaded yet (RET loads):" nil]]
                            (map (fn [n] [(str "  " n) [:load n]]) (available))
                            [["" nil] ["Pages:" nil]]
-                           (map (fn [f] [(str "  " f) [:doc f]]) (doc-pages))
+                           (map (fn [f] [(str "  " f) [:doc f]])
+                                (filter (fn [f] (not (s/starts-with? f "guide/"))) (doc-pages)))
                            [["" nil] ["/ searches names, docstrings, packages, commands and pages; q quits." nil]]))}
       (= k :load)
       (let [ns (second target)]
@@ -168,7 +190,7 @@
       (= k :doc)
       (let [f (second target)
             text (try (beer.fs/slurp (str doc-dir "/" f)) (catch e "(cannot read)"))
-            chunks (vec (map (fn [l] (let [ts (backticked l)]
+            chunks (vec (map (fn [l] (let [ts (concat (md-links f l) (backticked l))]
                                        (vec (map (fn [x] [x (first ts)]) (wrap l w)))))
                              (s/split text "\n")))
             at (get target 2)]

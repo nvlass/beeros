@@ -100,8 +100,18 @@
                  (filter (fn [f] (s/ends-with? f ".beer")) (try (beer.fs/ls dir) (catch e [])))))
           (bin-dirs)))
 
-(defn doc-pages "Names of the pages in /share/doc." []
-  (try (sort (filter (fn [f] (s/ends-with? f ".md")) (beer.fs/ls doc-dir))) (catch e [])))
+(defn md-files [dir] (try (sort (filter (fn [f] (s/ends-with? f ".md")) (beer.fs/ls dir))) (catch e [])))
+
+(defn guide-pages "The guide's chapters, /share/doc/guide/*.md, as \"guide/01-....md\"." []
+  (map (fn [f] (str "guide/" f)) (md-files (str doc-dir "/guide"))))
+
+(defn doc-pages "Names of the pages in /share/doc: the guide's, then the design notes." []
+  (concat (guide-pages) (md-files doc-dir)))
+
+(defn page-title "A page's first # heading, or nil." [f]
+  (let [text (try (beer.fs/slurp (str doc-dir "/" f)) (catch e ""))
+        h (first (filter (fn [l] (s/starts-with? l "# ")) (s/split text "\n")))]
+    (when h (subs h 2))))
 
 (defn doc-entries []
   (map (fn [f]

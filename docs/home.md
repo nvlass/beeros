@@ -140,8 +140,10 @@ already: only `installed` and `rescan!` look for tars alone. Changes:
   `tar`). beerlang's `beer.tar/create` writes through `fopen`, past
   `*fs*`, and cuts contents at a zero byte: beerlang TODO.md request
   18.
-- Reloading while working: `(beer.reload/ns! 'game.core)`, and the
-  editor's `C-c C-k`, as for system namespaces.
+- Reloading while working: `beer.pkg/run` (so Run, `start`) loads
+  again the project's namespaces whose files changed since the last
+  run (`refresh!`, mtime and size; 2026-12-13). By hand:
+  `(beer.reload/ns! 'game.core)`, and later the editor's `C-c C-k`.
 
 ## History
 

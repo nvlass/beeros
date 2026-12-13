@@ -11,6 +11,10 @@ beeros is a thin platform layer that replaces beerlang's POSIX-specific componen
 The VM, compiler, GC, channels, actor system, and stdlib are unchanged — they compile
 directly for the target with no OS underneath.
 
+**New here?** The guide starts at
+[docs/guide/01-getting-started.md](docs/guide/01-getting-started.md);
+[chapter 5](docs/guide/05-first-program.md) writes a first program.
+
 ## One-time toolchain setup
 
 beeros requires a cross-compiler and [picolibc](https://github.com/picolibc/picolibc)

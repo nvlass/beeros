@@ -442,6 +442,9 @@ All load the ELF via `-kernel beeros.elf` and map UART0 to stdio (`-serial mon:s
 
 ## Roadmap
 
+The guide for users and programmers: `docs/guide/` (chapters; on the disk in
+`/share/doc/guide`, first in help). Design notes: `docs/*.md`.
+
 Near-term work items: `TODO.md` (browsable docs, ext2 writes, a graphics editor).
 
 1. **Filesystem support** — block device driver (virtio-blk under QEMU) + a filesystem

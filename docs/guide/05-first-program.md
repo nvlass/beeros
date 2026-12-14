@@ -47,8 +47,8 @@ has it too.)
 
 ## Change it
 
-Press **Edit**. The editor, beermacs, opens `src/counter/core.beer` in a
-terminal window. Its keys are Emacs's; the ones you need now:
+Press **Edit**. The editor, beermacs, opens `src/counter/core.beer` in its
+window. Its keys are Emacs's; the ones you need now:
 
 | key | does |
 |---|---|

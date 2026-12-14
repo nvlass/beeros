@@ -157,7 +157,19 @@ between the two). Spike measured in QEMU (960x608, Terminus 16): a full
 redraw 44 ms, a line 1.5 ms, a one-line scroll (`copy-rect-on!`) 5.7 ms,
 `show!` 7.6 ms (it copies the whole canvas twice: a `show-rect!` of the
 changed rows would take keystrokes to ~2 ms). No native text call
-needed. Then: display, mouse, split windows; stop for feedback.
+needed.
+
+Step 1 done (2026-12-14), waiting for feedback: `beermacs.gfx`, the
+graphical frontend of beermacs (`-nw` for the tty), one instance
+(`open!` sends files to it), buffers kept across closing it; split
+windows (`C-x 2/3/o/0/1`, also as editor state), mouse (click, drag a
+region, wheel), theme changes, `beer.wm/show-rect!`,
+`beer.font/draw-cells-on!` (a glyph-offset table per font: one lookup
+and one blit a character). A keystroke ~10 ms, a page down ~30 ms
+(docs/beermacs.md "Speed"; mind QEMU's slow-after-idle). Faster: build
+only the changed lines' maps (the screen model is ~3 ms), scroll with
+`copy-rect-on!`. Next, after feedback: syntax colours, paren matching,
+Lisp indentation, M-x, resizing.
 Also ask beerlang for backtraces inspectable after an error (the
 Lisp-machine feel is more the debugger than the editor).
 
@@ -192,4 +204,4 @@ QEMU `raspi2b` first). A dedicated board — never rascam or rasdev.
 
 - Undo: redo (undo as an edit, like Emacs), smaller groups of
   self-inserts, `modified?` back to false when undo reaches the saved state.
-- `C-x 2` windows, `M-x`, `C-r`, query-replace, Lisp indentation, colours.
+- `M-x`, `C-r`, query-replace, Lisp indentation, colours (windows: done in the graphical editor).

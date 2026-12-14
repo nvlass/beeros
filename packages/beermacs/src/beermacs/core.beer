@@ -9,11 +9,17 @@
 ;;   (swap! beermacs.core/global-map assoc "C-z" #'beermacs.core/undo)
 ;;
 ;; Files save to the disk (ext2) or /tmp (RAM, gone at reboot).
+;;
+;; The display and the keyboard go through *frontend*: nil is the tty
+;; (this file); beermacs.gfx binds a canvas one (fonts, mouse, windows).
 
 (ns beermacs.core
   (:require [beer.string :as s]
             [beer.help]
             [beermacs.buffer :as b]))
+
+;; {:redisplay! (fn [ed] ed') :read-key (fn [] key-name)}, or nil: the tty
+(def ^:dynamic *frontend* nil)
 
 (def esc (str (char 27)))
 (def csi (str esc "["))
@@ -60,15 +66,14 @@
 
 (defn pad [x n] (if (>= (count x) n) (subs x 0 n) (str x (apply str (repeat (- n (count x)) " ")))))
 
+(defn mode-line-text [bf]
+  (str "-" (if (:modified? bf) "**" "--") "- " (:name bf)
+       "   L" (inc (:row bf)) " C" (:col bf)
+       (if (:file bf) (str "   " (:file bf)) "")
+       "   (beermacs)"))
+
 (defn mode-line [ed cols]
-  (let [bf (buf ed)]
-    (str csi "7m"
-         (pad (str "-" (if (:modified? bf) "**" "--") "- " (:name bf)
-                   "   L" (inc (:row bf)) " C" (:col bf)
-                   (if (:file bf) (str "   " (:file bf)) "")
-                   "   (beermacs)")
-              cols)
-         csi "0m")))
+  (str csi "7m" (pad (mode-line-text (buf ed)) cols) csi "0m"))
 
 (defn screen-rows
   "What each screen row should show: text rows, the mode line, the
@@ -84,7 +89,7 @@
                        [(mode-line ed cols)]))
           (visible (or (:prompt ed) (:msg ed) "") 0 cols))))
 
-(defn redisplay!
+(defn tty-redisplay!
   "Rewrite the rows that changed since last time, then place the cursor."
   [ed]
   (let [ed   (scroll-to-point ed)
@@ -122,7 +127,11 @@
                (when (and ch (not= ch " ") (not= ch "\n") (not= ch "\t")) ch)
                (name (:key k)))))))
 
-(defn read-key [] (key-name (beer.tty/read-key)))
+(defn redisplay! "Show the editor state (on the frontend's display)." [ed]
+  (if *frontend* ((:redisplay! *frontend*) ed) (tty-redisplay! ed)))
+
+(defn read-key "The next key's name (from the frontend)." []
+  (if *frontend* ((:read-key *frontend*)) (key-name (beer.tty/read-key))))
 
 ;; ── the minibuffer ────────────────────────────────────────────────────────
 
@@ -155,7 +164,8 @@
   "A command that changes the text: undo gets a snapshot first (one for a
   run of self-inserts)."
   [f]
-  (fn [ed] (update-buf ed (fn [x] (f (if (= (:last ed) :self-insert) x (b/snapshot x)))))))
+  (fn [ed] (update-buf ed (fn [x] (assoc (f (if (= (:last ed) :self-insert) x (b/snapshot x)))
+                                         :active? false)))))
 
 (defn self-insert [ed k] (assoc ((edit (fn [x] (b/insert x k))) ed) :this :self-insert))
 
@@ -228,7 +238,7 @@
 
 (defn set-mark
   "Set the mark at point."
-  [ed] (message (update-buf ed (fn [x] (assoc x :mark (b/point x)))) "Mark set"))
+  [ed] (message (update-buf ed (fn [x] (assoc x :mark (b/point x) :active? true))) "Mark set"))
 
 (defn with-region [ed f]
   (let [x (buf ed)]
@@ -243,7 +253,9 @@
 (defn copy-region
   "Copy the text between mark and point to the kill ring."
   [ed]
-  (with-region ed (fn [x m p] (message (assoc ed :kill (b/text-between x m p)) "Copied"))))
+  (with-region ed (fn [x m p] (message (update-buf (assoc ed :kill (b/text-between x m p))
+                                                   (fn [x] (assoc x :active? false)))
+                                       "Copied"))))
 
 (defn yank
   "Insert the last killed text at point."
@@ -480,11 +492,95 @@
   [ed]
   (let [nm (symbol-at-point ed)] (if nm (describe-name ed nm) ed)))
 
+;; ── windows ───────────────────────────────────────────────────────────────
+;; {:windows {id {:buffer :row :col :top :left}} :layout tree :selected id}.
+;; A tree is a window id, or [:below a b] / [:right a b]. The selected
+;; window's view (point, scroll) lives in its buffer, as with one window;
+;; the others keep theirs here, so two windows can show one buffer at
+;; different places. Only a graphical frontend draws more than one.
+
+(defn view-of [bf] (select-keys bf [:row :col :top :left]))
+
+(defn ensure-windows [ed]
+  (if (:windows ed)
+    ed
+    (assoc ed :windows {0 (assoc (view-of (buf ed)) :buffer (:current ed))}
+              :layout 0 :selected 0 :next-win 1)))
+
+(defn save-window
+  "Note the selected window's buffer and view in :windows."
+  [ed]
+  (let [ed (ensure-windows ed)]
+    (assoc-in ed [:windows (:selected ed)] (assoc (view-of (buf ed)) :buffer (:current ed)))))
+
+(defn load-window
+  "Make window id the selected one, its buffer current and its view the
+  buffer's (without saving the one selected before)."
+  [ed id]
+  (let [w (get-in ed [:windows id])
+        nm (if (get (:buffers ed) (:buffer w)) (:buffer w) (:current ed))
+        ed (assoc ed :selected id :current nm)]
+    (update-buf ed (fn [x] (assoc (b/goto x (or (:row w) 0) (or (:col w) 0))
+                                  :top (or (:top w) 0) :left (or (:left w) 0))))))
+
+(defn select-window "Select window id." [ed id] (load-window (save-window ed) id))
+
+(defn leaves "The window ids of a layout, in order." [t]
+  (if (vector? t) (concat (leaves (nth t 1)) (leaves (nth t 2))) [t]))
+
+(defn replace-leaf [t id new]
+  (if (vector? t) [(first t) (replace-leaf (nth t 1) id new) (replace-leaf (nth t 2) id new)] (if (= t id) new t)))
+
+(defn remove-leaf [t id]
+  (if (vector? t)
+    (let [[k a c] t] (cond (= a id) c (= c id) a :else [k (remove-leaf a id) (remove-leaf c id)]))
+    t))
+
+(defn split-window [ed how]
+  (if (nil? *frontend*)
+    (message ed "Windows need the graphical editor (beermacs in a WM)")
+    (let [ed (save-window ed) id (:selected ed) n (:next-win ed)]
+      (assoc ed :windows (assoc (:windows ed) n (get (:windows ed) id))
+                :layout (replace-leaf (:layout ed) id [how id n])
+                :next-win (inc n)))))
+
+(defn split-window-below "Split the window in two, one above the other (C-x 2)." [ed]
+  (split-window ed :below))
+
+(defn split-window-right "Split the window in two, side by side (C-x 3)." [ed]
+  (split-window ed :right))
+
+(defn other-window
+  "Select the next window (C-x o)."
+  [ed]
+  (let [ed (ensure-windows ed)
+        ids (vec (leaves (:layout ed)))
+        i (or (first (filter (fn [i] (= (nth ids i) (:selected ed))) (range (count ids)))) 0)]
+    (select-window ed (nth ids (rem (inc i) (count ids))))))
+
+(defn delete-window
+  "Close the selected window; its buffer stays (C-x 0)."
+  [ed]
+  (let [ed (save-window ed)]
+    (if (= 1 (count (leaves (:layout ed))))
+      (message ed "Attempt to delete the only window")
+      (let [layout (remove-leaf (:layout ed) (:selected ed))]
+        (load-window (assoc ed :layout layout :windows (dissoc (:windows ed) (:selected ed)))
+                     (first (leaves layout)))))))
+
+(defn delete-other-windows
+  "Make the selected window the only one (C-x 1)."
+  [ed]
+  (let [ed (save-window ed) id (:selected ed)]
+    (assoc ed :layout id :windows {id (get (:windows ed) id)})))
+
 ;; ── keymaps ───────────────────────────────────────────────────────────────
 
 (def ctl-x-map
   (atom {"C-f" #'find-file "C-s" #'save-buffer "C-w" #'write-file "b" #'switch-to-buffer
-         "k" #'kill-buffer "C-b" #'list-buffers "C-c" #'quit "C-e" #'eval-last-sexp "u" #'undo}))
+         "k" #'kill-buffer "C-b" #'list-buffers "C-c" #'quit "C-e" #'eval-last-sexp "u" #'undo
+         "2" #'split-window-below "3" #'split-window-right "o" #'other-window
+         "0" #'delete-window "1" #'delete-other-windows}))
 
 (def help-map
   (atom {"f" #'describe-function "a" #'apropos-command "k" #'describe-key}))
@@ -519,21 +615,26 @@
     (= k "SPC") [:self-insert " "]
     :else nil))
 
+(defn run-key
+  "Run what key k is bound to (reading more keys for a prefix); errors go
+  to the echo area."
+  [ed k]
+  (let [cmd (lookup ed k)
+        ed (assoc ed :msg "" :this nil)
+        ed (try
+             (cond (vector? cmd) (self-insert ed (second cmd))
+                   cmd (cmd ed)
+                   :else (message ed (str k " is undefined")))
+             (catch e (message ed (str "Error: " (if (map? e) (:message e) (pr-str e))))))
+        ed (assoc ed :last (:this ed))]
+    (if (= (:this ed) :arg) ed (dissoc ed :arg))))
+
 (defn command-loop [ed]
   (loop [ed ed]
     (if (:quit? ed)
       ed
-      (let [ed (redisplay! (assoc ed :size (beer.tty/size)))
-            k  (read-key)
-            cmd (lookup ed k)
-            ed (assoc ed :msg "" :this nil)
-            ed (try
-                 (cond (vector? cmd) (self-insert ed (second cmd))
-                       cmd (cmd ed)
-                       :else (message ed (str k " is undefined")))
-                 (catch e (message ed (str "Error: " (if (map? e) (:message e) (pr-str e))))))]
-        (recur (let [ed (assoc ed :last (:this ed))]
-                 (if (= (:this ed) :arg) ed (dissoc ed :arg))))))))
+      (let [ed (redisplay! (assoc ed :size (beer.tty/size)))]
+        (recur (run-key ed (read-key)))))))
 
 (def scratch-text
   ";; This buffer is for text that is not saved, and for beerlang evaluation.
@@ -544,12 +645,15 @@
 
 (defonce last-state (atom nil))   ; the editor state at exit, for a look at the REPL
 
-(defn -main
-  "Edit files (or *scratch*); returns when you quit with C-x C-c."
-  [& files]
-  (let [ed {:buffers {} :current nil :kill "" :msg "" :quit? false :last nil
-            :screen [] :size (beer.tty/size)}
-        ed (add-buffer ed (b/end-of-buffer (b/new-buffer "*scratch*" scratch-text nil)))
+(defn new-state
+  "A fresh editor: *scratch* and nothing else."
+  []
+  (add-buffer {:buffers {} :current nil :kill "" :msg "" :quit? false :last nil
+               :screen [] :size [80 24]}
+              (b/end-of-buffer (b/new-buffer "*scratch*" scratch-text nil))))
+
+(defn tty-main [files]
+  (let [ed (assoc (new-state) :size (beer.tty/size))
         ed (reduce find-file-noselect ed files)]
     (beer.tty/ctrl-c-key! true)
     (beer.tty/write! (str csi "H" csi "2J"))
@@ -559,3 +663,20 @@
         (beer.tty/ctrl-c-key! false)
         (beer.tty/write! (str csi "0m" csi "H" csi "2J" csi "?25h"))))
     nil))
+
+(defn -main
+  "Edit files (or *scratch*). Under a window manager it opens the
+  graphical editor (beermacs.gfx; one for the whole machine, so files go
+  to it if it is open) and returns; with \"-nw\" first, or with no WM, it
+  runs on this tty until C-x C-c."
+  [& args]
+  (if (and (not= (first args) "-nw") (beer.pkg/wm-running?))
+    (do (require 'beermacs.gfx)
+        (apply (eval 'beermacs.gfx/open!) args))
+    (tty-main (if (= (first args) "-nw") (rest args) args))))
+
+(defn terminal!
+  "The terminal editor in a new terminal window, on files."
+  [& files]
+  (beer.wm/open! {:title "beermacs" :cols 90 :rows 30
+                  :run (fn [] (tty-main files))}))

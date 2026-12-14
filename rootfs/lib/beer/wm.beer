@@ -54,6 +54,13 @@
 
 (defn show! "Show canvas c's surface on screen." [c] (call "show!" c))
 
+(defn show-rect!
+  "Show the part x y w h of canvas c; show! all of it with a WM that has
+  no show-rect!."
+  [c x y w h]
+  (try (call "show-rect!" c x y w h)
+       (catch e (call "show!" c))))
+
 (defn close-canvas! "Close canvas c and free its surface." [c] (call "close-canvas!" c))
 (defn resize-canvas!
   "Canvas c at a new size w x h (a fresh surface); returns the new canvas

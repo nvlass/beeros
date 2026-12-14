@@ -47,9 +47,12 @@ lately, from any program; Enter or a double click opens one.
 
 ## The editor
 
-beermacs is a small Emacs. It opens in a terminal window (or in the
-terminal you start it from: `(beer.pkg/run "beermacs" "~/notes/todo.txt")`).
-The keys you need first:
+beermacs is a small Emacs. It opens in its own window, and there is
+only one: opening another file while it runs adds the file to it.
+Closing the window keeps your open files until the next boot. To edit
+in the terminal you are typing in instead:
+`(beer.pkg/run "beermacs" "-nw" "~/notes/todo.txt")`. The keys you need
+first:
 
 | keys | do |
 |---|---|
@@ -67,11 +70,14 @@ The keys you need first:
 | C-x C-s | save |
 | C-x C-f | open another file |
 | C-x b | switch between open files |
+| C-x 2, C-x 3 | split the window: one above the other, side by side |
+| C-x o, C-x 1 | the next window, only this one |
 | C-g | cancel the command you are typing |
 | C-x C-c | leave |
 
 M is Alt. If Alt doesn't reach beeros, press Escape and then the key
-(Escape f is M-f).
+(Escape f is M-f). The mouse works too: click to move the cursor,
+drag to mark a region, the wheel to scroll.
 
 It knows Lisp too: **C-x C-e** runs the expression before the cursor
 and shows its value at the bottom, and **C-h f** explains the name at

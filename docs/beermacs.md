@@ -1,19 +1,27 @@
 # beermacs
 
-A small Emacs for beeros, in the spirit of `emacs -nw`: a package
-(`packages/beermacs` → `/pkg/beermacs.tar`) that runs on whatever tty it
-is started from — a `beer.wm` window, the full-screen terminal, or the
-serial console.
+A small Emacs for beeros: a package (`packages/beermacs` →
+`/pkg/beermacs.tar`) with two displays over the same commands, keymaps
+and buffers.
+
+- **The graphical editor** (`beermacs.gfx`): its own window under the
+  window manager, in the theme's fonts and colours, with the mouse and
+  split windows. One for the whole machine: opening a file while it
+  runs sends the file to it. Closing the window keeps the buffers until
+  a reboot; opening the editor again brings them back.
+- **The terminal editor**, in the spirit of `emacs -nw`: runs on the tty
+  it is started from (a terminal window, the full-screen terminal, the
+  serial console).
 
 ```clojure
-(beer.pkg/run "beermacs")                    ; *scratch*
-(beer.pkg/run "beermacs" "/tmp/notes.beer")  ; or files
-(beer.wm/open! {:cols 76 :rows 30})          ; a bigger window first helps
+(beer.pkg/start "beermacs" "~/notes/todo.txt")   ; graphical (Home's Edit, Files)
+(beer.pkg/run "beermacs" "-nw" "/tmp/x.beer")    ; on this tty
+(beermacs.core/terminal! "/tmp/x.beer")          ; in a new terminal window
 ```
 
-Files save anywhere: on the ext2 disk (kept across reboots; `make
-run-gfx` doesn't rebuild an existing image) or under `/tmp` (RAM, gone at
-reboot).
+Without a window manager `-main` always runs on the tty. Files save
+anywhere: on the ext2 disk (kept across reboots) or under `/tmp` (RAM,
+gone at reboot).
 
 ## Keys
 
@@ -32,6 +40,13 @@ reboot).
 | C-x b, C-x k, C-x C-b | switch to / kill / list buffers |
 | C-h f, C-h a, C-h k | describe a name (default: the one at point), apropos, describe a key — into `*Help*` (RET on a name follows it, q goes back); same data as F1 / `beer.help` |
 | C-l, C-g, C-x C-c | recenter, quit the current command, exit |
+| C-x 2, C-x 3 | split the window: one above the other, side by side (graphical) |
+| C-x o, C-x 0, C-x 1 | the next window, close this one, close the others |
+
+**Mouse** (graphical): a click moves point and selects the window it is
+in, a drag marks a region (shown while it is active: after C-SPC or a
+drag, until the next edit or C-g), the wheel scrolls the selected
+window.
 
 ESC works as Meta (ESC f = M-f), for when Alt doesn't reach the guest.
 Ctrl-C is a key while beermacs runs (`beer.tty/ctrl-c-key!`); Ctrl-\
@@ -40,16 +55,42 @@ still interrupts it, and the terminal is restored on the way out.
 ## Inside
 
 - `beermacs.buffer` — the text as data: a buffer is a map (`:lines`, a
-  vector of strings; point `:row`/`:col`; `:mark`; `:undo`, a list of
-  earlier states). Every function takes a buffer and returns the new one,
-  so it can be tried at a REPL; undo is just keeping old values.
-- `beermacs.core` — the display (only rows that changed are rewritten),
-  the minibuffer, isearch, files, evaluation (output captured with a
-  `with-out-str`), and the keymaps: atoms holding maps from key names to
-  commands — vars (`#'forward-char`) of fns from editor state to editor
-  state, so redefining a command with `defn` takes effect at once. Rebind
-  from a REPL: `(swap! beermacs.core/global-map assoc "C-z" #'beermacs.core/undo)`.
+  vector of strings; point `:row`/`:col`; `:mark`, `:active?`; `:undo`,
+  a list of earlier states). Every function takes a buffer and returns
+  the new one, so it can be tried at a REPL; undo is just keeping old
+  values.
+- `beermacs.core` — the commands, the minibuffer, isearch, files,
+  evaluation (output captured with a `with-out-str`), windows, and the
+  keymaps: atoms holding maps from key names to commands — vars
+  (`#'forward-char`) of fns from editor state to editor state, so
+  redefining a command with `defn` takes effect at once. Rebind from a
+  REPL: `(swap! beermacs.core/global-map assoc "C-z" #'beermacs.core/undo)`.
+  The terminal display (only rows that changed are rewritten) is here
+  too. Commands reach the display and keyboard through `redisplay!` and
+  `read-key`, which go to `*frontend*` when one is bound.
   `@beermacs.core/last-state` holds the state at exit.
+- **Windows** are editor state: `{:windows {id view} :layout tree
+  :selected id}`, the tree an id or `[:below a b]` / `[:right a b]`. The
+  selected window's point and scroll live in its buffer, as with one
+  window; the others keep theirs in `:windows`, so two windows can show
+  one buffer at different places (Emacs's window-point).
+- `beermacs.gfx` — the graphical frontend: a `beer.wm` canvas, a screen
+  model (a map per screen line: text, cursor, region, mode line), and a
+  redraw of the lines whose maps changed, each shown with
+  `beer.wm/show-rect!`. Text goes through `beer.font/draw-cells-on!`, a
+  per-font table of glyph offsets (one lookup and one blit a
+  character).
 
-Not yet: windows (C-x 2), M-x, reverse search, syntax colours, lisp
-indentation, query-replace, a *Messages* buffer.
+**Speed** (QEMU on an Apple Silicon Mac, 2026-12-14): a keystroke costs
+about 10 ms (building the screen model ~3 ms, drawing the two or three
+changed lines and showing them the rest); a page down ~30 ms. Measured
+with keys spaced 0.4 s or more apart it looks 2.5x worse: after the
+guest idles that long, the host runs QEMU slower for a while (a CPU
+benchmark alone goes from 85 to 125 ms), so time beeros with the CPU
+busy, or the numbers mislead. The first version drew text with
+`beer.font/draw-on!` (several calls per character, ~75 us each): 35 ms
+a keystroke.
+
+Not yet: syntax colours, matching parens, lisp indentation, M-x,
+reverse search, query-replace, a *Messages* buffer, resizing the window,
+`C-c C-k` (save and reload the namespace), a REPL buffer.

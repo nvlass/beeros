@@ -96,7 +96,8 @@ beeros/
 │                         search over names, docstrings, namespaces, packages, commands, docs),
 │                         image.beer (beer.image: BMP), srv.beer (beer.srv: /srv named channels)
 ├── packages/<name>/   ← packages (beer.edn, src/, assets/) → /pkg/<name>.tar:
-│                         hello (sample), beermacs (editor, docs/beermacs.md), bounce (canvas demo),
+│                         hello (sample), beermacs (editor, docs/beermacs.md: graphical `beermacs.gfx`
+│                         by default, `-nw` on the tty), bounce (canvas demo),
 │                         files (file browser on beer.ui: menus, list, dialog),
 │                         files-obj (the same in beer.ui.objects)
 ├── scripts/qemu-drive.py ← scripted REPL + monitor/QMP input for QEMU tests
@@ -398,7 +399,7 @@ new C natives a row in their file's `NativeDoc` table (`docs_register`,
 beerlang's `include/docs.h`: name, arglists, doc).
 
 **Canvases.** `beer.wm/canvas!` is a window you draw in (games): its own
-surface, `show!` scales it to the screen, an `:events` channel with keys,
+surface, `show!` scales it to the screen, `show-rect!` shows a part of it; an `:events` channel with keys,
 buttons, pointer, `:close`; `:fullscreen true`. `beer.image` loads BMP.
 `beer.pkg/start` runs a package as a program (own task; a terminal window,
 or none with `:terminal false` in `beer.edn`). Example: `packages/bounce`.

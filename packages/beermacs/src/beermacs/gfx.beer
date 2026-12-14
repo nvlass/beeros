@@ -1,0 +1,305 @@
+;; beermacs.gfx — beermacs in a window of its own: drawn on a beer.wm
+;; canvas in the theme's fonts and colours, with the mouse and split
+;; windows. The commands, keymaps and buffers are beermacs.core's; this
+;; is a display (redisplay!) and a keyboard (read-key) for it.
+;;
+;;   (beer.pkg/start "beermacs" "~/notes/todo.txt")   ; Home's Edit does this
+;;   (beermacs.gfx/open! "~/src/my/tools.beer")       ; the same
+;;
+;; One editor for the machine: open! while it runs sends the files to it.
+;; Closing the window keeps the buffers (beermacs.core/last-state): the
+;; next open! brings them back, until a reboot.
+;;
+;; Mouse: a click moves point (and selects the window), a drag marks a
+;; region, the wheel scrolls. Windows: C-x 2, C-x 3, C-x o, C-x 0, C-x 1.
+
+(ns beermacs.gfx
+  (:require [beermacs.core :as e]
+            [beermacs.buffer :as b]
+            [beer.font]
+            [beer.ui.theme]))
+
+(def cols 100)                      ; the window's size, in characters
+(def rows 36)
+
+(defonce running (atom nil))        ; {:events ch :id window-id} while it is open
+
+;; ── looks ─────────────────────────────────────────────────────────────────
+
+(defn font []
+  (let [spec (or (:mono (beer.ui.theme/theme)) "terminus-16")]
+    (try (beer.font/font spec) (catch e (beer.font/font "terminus-16")))))
+
+(defn color [k dflt] (or (beer.ui.theme/color k) dflt))
+
+(defn colors []
+  {:bg       (color :field-bg 0x101418)
+   :fg       (color :fg 0xE0E0E0)
+   :cursor   (color :accent 0xE8B860)
+   :region   (color :selection 0x405880)
+   :mode     (color :frame-active 0xE5C07B)
+   :mode-off (color :frame-inactive 0x9097A0)
+   :mode-fg  (color :title-fg 0x000000)})
+
+;; ── layout ────────────────────────────────────────────────────────────────
+;; g: {:font :cw :lh :w :h :colors}. The windows share the canvas but its
+;; last line, the echo area; each has text rows and a mode line.
+
+(defonce tables (atom {}))          ; font -> beer.font/cell-table, per theme font
+
+(defn geom [c]
+  (let [f (font) spec (or (:mono (beer.ui.theme/theme)) "terminus-16")]
+    (when (nil? (get @tables spec)) (swap! tables assoc spec (beer.font/cell-table f)))
+    {:font f :table (get @tables spec) :cw (beer.font/char-width f 32) :lh (beer.font/line-height f)
+     :w (:w c) :h (:h c) :colors (colors)}))
+
+(defn text! [s g x y text color]
+  (beer.font/draw-cells-on! s (:font g) (:table g) x y text color (:cw g)))
+
+(defn rects
+  "{window-id [x y w h]} for layout tree t in [x y w h], cut on whole cells."
+  [t [x y w h] g]
+  (if (vector? t)
+    (let [[k a c] t]
+      (if (= k :below)
+        (let [h1 (* (:lh g) (quot (quot h (:lh g)) 2))]
+          (merge (rects a [x y w h1] g) (rects c [x (+ y h1) w (- h h1)] g)))
+        (let [w1 (* (:cw g) (quot (quot w (:cw g)) 2))]
+          (merge (rects a [x y w1 h] g) (rects c [(+ x w1) y (- w w1) h] g)))))
+    {t [x y w h]}))
+
+(defn window-rects [ed g]
+  (rects (:layout ed) [0 0 (:w g) (- (:h g) (:lh g))] g))
+
+(defn text-cols
+  "Characters across window rect r: one less when a window is to its right
+  (that column is the divider)."
+  [[x y w h] g]
+  (- (quot w (:cw g)) (if (< (+ x w) (:w g)) 1 0)))
+
+(defn text-rows [[x y w h] g] (max 1 (dec (quot h (:lh g)))))
+
+;; ── what to draw ──────────────────────────────────────────────────────────
+;; Each screen line is a map; a line is drawn again only when its map
+;; differs from last time's (kept in the state's :gfx).
+
+(defn region-cols
+  "[from to) columns of buffer row r inside the active region, or nil."
+  [bf r]
+  (when (and (:active? bf) (:mark bf))
+    (let [[[r1 c1] [r2 c2]] (b/ordered (:mark bf) (b/point bf))]
+      (when (and (<= r1 r) (<= r r2) (not= [r1 c1] [r2 c2]))
+        [(if (= r r1) c1 0) (if (= r r2) c2 (inc (count (b/line bf r))))]))))
+
+(defn window-lines
+  "The screen lines of one window: text rows, then its mode line."
+  [ed g id rect selected?]
+  (let [[x y w h] rect
+        v (if selected? (e/view-of (e/buf ed)) (get-in ed [:windows id]))
+        bf (if selected? (e/buf ed) (or (get (:buffers ed) (:buffer v)) (e/buf ed)))
+        n (text-cols rect g) tr (text-rows rect g)
+        top (or (:top v) 0) left (or (:left v) 0)
+        prompt? (:prompt ed)]
+    (concat
+     (when (< (+ x w) (:w g))           ; the divider: the column right of the window
+       [{:x (+ x (* (:cw g) (dec (quot w (:cw g))))) :y y :divider h}])
+     (vec (map (fn [i]
+                      (let [r (+ top i)
+                            l (if (<= r (b/last-row bf)) (b/line bf r) nil)
+                            reg (when (and l selected?) (region-cols bf r))]
+                        {:x x :y (+ y (* i (:lh g))) :n n
+                         :text (if l (e/visible l left n) "")
+                         :region (when reg [(max 0 (- (first reg) left)) (max 0 (- (second reg) left))])
+                         :cursor (when (= r (:row v))
+                                   [(- (:col v) left) (if (and selected? (not prompt?)) :solid :box)])}))
+                    (range tr)))
+     [{:x x :y (+ y (* tr (:lh g))) :n (quot w (:cw g)) :mode (e/mode-line-text (merge bf (select-keys v [:row :col])))
+       :active? selected?}])))
+
+(defn echo-line [ed g]
+  (let [t (or (:prompt ed) (:msg ed) "")]
+    {:x 0 :y (- (:h g) (:lh g)) :n (quot (:w g) (:cw g)) :text t
+     :cursor (when (:prompt ed) [(count t) :solid])}))
+
+(defn screen-lines [ed g]
+  (let [rs (window-rects ed g)]
+    (conj (vec (mapcat (fn [id] (window-lines ed g id (get rs id) (= id (:selected ed))))
+                       (e/leaves (:layout ed))))
+          (echo-line ed g))))
+
+;; ── drawing ───────────────────────────────────────────────────────────────
+
+(defn draw-line! [s g l]
+  (let [cw (:cw g) lh (:lh g) font (:font g) colors (:colors g)
+        x (:x l) y (:y l) n (:n l)
+        w (* (or n 0) cw)]
+    (cond
+      (:divider l)
+      (beer.gfx/fill-rect-on! s x y cw (:divider l) (:mode-off colors))
+      (:mode l)
+      (let [bg (if (:active? l) (:mode colors) (:mode-off colors))]
+        (beer.gfx/fill-rect-on! s x y w lh bg)
+        (text! s g (+ x 2) y (e/visible (:mode l) 0 n) (:mode-fg colors)))
+      :else
+      (let [[r1 r2] (:region l)]
+        (beer.gfx/fill-rect-on! s x y w lh (:bg colors))
+        (when (and r1 (> r2 r1))
+          (beer.gfx/fill-rect-on! s (+ x (* r1 cw)) y (* (- (min r2 n) r1) cw) lh (:region colors)))
+        (text! s g x y (:text l) (:fg colors))
+        (let [[c kind] (:cursor l)]
+          (when (and c (>= c 0) (< c n))
+            (let [cx (+ x (* c cw))]
+              (if (= kind :solid)
+                (do (beer.gfx/fill-rect-on! s cx y cw lh (:cursor colors))
+                    (when (< c (count (:text l)))
+                      (text! s g cx y (subs (:text l) c (inc c)) (:bg colors))))
+                (beer.gfx/rect-on! s cx y cw lh (:cursor colors))))))))))
+
+(defonce last-us (atom 0))          ; the last redisplay's time, microseconds
+
+(defn redisplay!
+  "Draw the lines that changed and show them."
+  [c ed]
+  (let [t0 (nano-time)
+        g (geom c)
+        ed (e/ensure-windows ed)
+        rs (window-rects ed g)
+        r (get rs (:selected ed))
+        ed (e/save-window (e/scroll-to-point (assoc ed :size [(text-cols r g) (+ 2 (text-rows r g))])))
+        lines (screen-lines ed g)
+        old (or (:gfx ed) {})
+        changed (filter (fn [l] (not= l (get old [(:x l) (:y l)]))) lines)]
+    (doseq [l changed] (draw-line! (:surface c) g l))
+    (if (> (count changed) 8)
+      (beer.wm/show! c)
+      (doseq [l changed]
+        (if (:divider l)
+          (beer.wm/show-rect! c (:x l) (:y l) (:cw g) (:divider l))
+          (beer.wm/show-rect! c (:x l) (:y l) (* (:n l) (:cw g)) (:lh g)))))
+    (reset! last-us (quot (- (nano-time) t0) 1000))
+    (assoc ed :gfx (reduce (fn [m l] (assoc m [(:x l) (:y l)] l)) {} lines))))
+
+;; ── input ─────────────────────────────────────────────────────────────────
+
+(defonce pending (atom []))         ; events that arrived while a command read keys
+(defonce closed? (atom false))
+
+(defn next-key
+  "The next key's name from canvas c, for commands that read keys (the
+  minibuffer, C-x ...). Other events wait for the main loop; closing the
+  window answers C-g."
+  [c]
+  (loop []
+    (let [ev (<! (:events c))]
+      (cond
+        (= (:type ev) :close) (do (reset! closed? true) "C-g")
+        (= (:type ev) :key) (let [k (beer.tty/event->keystroke ev)]
+                              (if k (e/key-name k) (recur)))
+        :else (do (when (contains? #{:beermacs/open :ui/theme} (:type ev)) (swap! pending conj ev))
+                  (recur))))))
+
+(defn at
+  "[window-id row col mode-line?] under canvas point (px, py), or nil."
+  [ed g px py]
+  (some (fn [[id [x y w h]]]
+          (when (and (>= px x) (< px (+ x w)) (>= py y) (< py (+ y h)))
+            (let [selected? (= id (:selected ed))
+                  v (if selected? (e/view-of (e/buf ed)) (get-in ed [:windows id]))
+                  tr (text-rows [x y w h] g)
+                  i (quot (- py y) (:lh g))]
+              [id (+ (or (:top v) 0) (min i (dec tr)))
+               (+ (or (:left v) 0) (quot (+ (- px x) (quot (:cw g) 2)) (:cw g)))
+               (>= i tr)])))
+        (window-rects ed g)))
+
+(defn mouse-down [ed g ev]
+  (let [hit (at ed g (:x ev) (:y ev))]
+    (if (nil? hit)
+      [ed nil]
+      (let [[id r col mode?] hit
+            ed (if (= id (:selected ed)) ed (e/select-window ed id))]
+        (if mode?
+          [ed nil]
+          (let [ed (e/update-buf ed (fn [x] (assoc (b/goto x r col) :active? false)))]
+            [ed {:id id :anchor (b/point (e/buf ed))}]))))))
+
+(defn mouse-drag [ed g ev drag]
+  (let [hit (at ed g (:x ev) (:y ev))]
+    (if (and hit (= (first hit) (:id drag)) (not (nth hit 3)))
+      (e/update-buf ed (fn [x] (let [x (b/goto x (nth hit 1) (nth hit 2))
+                                     moved? (not= (b/point x) (:anchor drag))]
+                                 (assoc x :mark (:anchor drag) :active? moved?))))
+      ed)))
+
+(defn wheel [ed g ev]
+  (let [r (get (window-rects ed g) (:selected ed))
+        tr (text-rows r g)]
+    (e/update-buf ed (fn [x]
+                       (let [top (max 0 (min (b/last-row x) (- (:top x) (* 3 (:delta ev)))))
+                             row (max top (min (:row x) (+ top tr -1)))]
+                         (assoc (if (= row (:row x)) x (b/goto x row (:col x))) :top top))))))
+
+(defn open-file [ed path]
+  (e/find-file-noselect ed path))
+
+;; ── the loop ──────────────────────────────────────────────────────────────
+
+(defn run
+  "Edit on canvas c from state ed until C-x C-c or the window closes;
+  returns the last state."
+  [c ed]
+  (binding [e/*frontend* {:redisplay! (fn [ed] (redisplay! c ed)) :read-key (fn [] (next-key c))}]
+    (loop [ed (redisplay! c ed) drag nil]
+      (if (or (:quit? ed) @closed?)
+        ed
+        (let [g (geom c)
+              ev (if (empty? @pending)
+                   (<! (:events c))
+                   (let [p (first @pending)] (swap! pending (fn [q] (vec (rest q)))) p))
+              t (:type ev)]
+          (cond
+            (= t :close) (do (reset! closed? true) ed)
+            (= t :key)
+            (let [k (beer.tty/event->keystroke ev)]
+              (if k (recur (redisplay! c (e/run-key ed (e/key-name k))) drag) (recur ed drag)))
+            (and (= t :button) (:down? ev))
+            (let [[ed drag] (mouse-down ed g ev)] (recur (redisplay! c ed) drag))
+            (= t :button) (recur ed nil)
+            (and (= t :pointer) drag (>= (:x ev) 0))
+            (recur (redisplay! c (mouse-drag ed g ev drag)) drag)
+            (= t :wheel) (recur (redisplay! c (wheel ed g ev)) drag)
+            (= t :beermacs/open) (recur (redisplay! c (open-file ed (:path ev))) drag)
+            (= t :ui/theme) (recur (redisplay! c (dissoc ed :gfx)) drag)
+            :else (recur ed drag)))))))
+
+(defn main [files]
+  (let [f (font)
+        c (beer.wm/canvas! {:w (* cols (beer.font/char-width f 32))
+                            :h (* rows (beer.font/line-height f))
+                            :scale 1 :title "beermacs"})]
+    (reset! running {:events (:events c) :id (:id c)})
+    (reset! closed? false)
+    (reset! pending [])
+    (beer.ui.theme/on-change! :beermacs (fn [_] (offer! (:events c) {:type :ui/theme})))
+    (try
+      (let [ed (or @e/last-state (e/new-state))
+            ed (assoc ed :quit? false :gfx nil :prompt nil :msg "")
+            ed (reduce open-file ed files)]
+        (reset! e/last-state (dissoc (run c ed) :gfx)))
+      (finally
+        (reset! running nil)
+        (beer.ui.theme/on-change! :beermacs nil)
+        (beer.wm/close-canvas! c)))
+    nil))
+
+(defn open!
+  "Open files in the editor: in the one that is open (brought to the
+  front), else in a new one. Returns at once."
+  [& files]
+  (let [r @running]
+    (if r
+      (do (doseq [p files] (offer! (:events r) {:type :beermacs/open :path p}))
+          (beer.wm/focus! (:id r))
+          nil)
+      (do (spawn (fn [] (main files)))
+          nil))))

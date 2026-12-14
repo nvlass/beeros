@@ -293,6 +293,21 @@
         (beer.gfx/present! (:surf w) ox oy cw ch (+ (:x w) ox) (+ (:y w) oy))))
     nil))
 
+(defn show-rect!
+  "Show the part x y w h (canvas pixels) of what was drawn on canvas c:
+  cheaper than show! when little changed."
+  [c x y w h]
+  (let [win (window (:id c))]
+    (when win
+      (let [[ox oy] (:content win) sc (:scale c)
+            x (max 0 x) y (max 0 y)
+            w (min w (- (:w c) x)) h (min h (- (:h c) y))]
+        (when (and (> w 0) (> h 0))
+          (beer.gfx/blit-surface! (:surface c) x y w h (:surf win) (+ ox (* sc x)) (+ oy (* sc y)) sc)
+          (beer.gfx/present! (:surf win) (+ ox (* sc x)) (+ oy (* sc y)) (* sc w) (* sc h)
+                             (+ (:x win) ox (* sc x)) (+ (:y win) oy (* sc y))))))
+    nil))
+
 (defn close-canvas!
   "Close canvas c (its window, if the WM hasn't already) and free its surface."
   [c]

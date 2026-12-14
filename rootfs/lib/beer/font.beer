@@ -281,6 +281,40 @@
           (recur (inc i) (+ x adv)))
         x))))
 
+;; ── monospaced text, fast ────────────────────────────────────────────────
+;; draw-on! looks each glyph up and places it with several calls per
+;; character (~75 us each in QEMU). For a grid of characters (terminals,
+;; the editor) a table built once per font does it in one lookup and one
+;; blit.
+
+(defn cell-table
+  "Font f's glyphs for codepoints 0-255, for draw-cells-on!: each the
+  glyph's bitmap offset in f, or nil (drawn the slow way: a fallback
+  font's glyph, or ?)."
+  [f]
+  (vec (map (fn [cp] (let [g (lookup f cp)]
+                       (when g (+ (:base f) (* g (:glyph-size f))))))
+            (range 256))))
+
+(defn draw-cells-on!
+  "String text on surface s, one character every cw pixels from (x,y)
+  (the line's top-left), in fg, with no background; tbl is
+  (cell-table f)."
+  [s f tbl x y text fg cw]
+  (let [n (count text)
+        bytes (:bytes f) w (:width f) h (:height f) st (:stride f)
+        dx (- (or (:x-off f) 0))
+        dy (- (ascent f) (or (:cell-ascent f) (ascent f)))]
+    (loop [i 0 x x]
+      (when (< i n)
+        (let [c (int (nth text i))]
+          (when (not= c 32)
+            (let [off (when (< c 256) (nth tbl c))]
+              (if off
+                (beer.gfx/blit-bits-on! s (+ x dx) (+ y dy) bytes off w h st 1 fg nil)
+                (draw-on! s f x y (subs text i (inc i)) fg nil 1))))
+          (recur (inc i) (+ x cw)))))))
+
 (defn draw!
   "String s at (x,y) on the screen; returns the x after it."
   [font x y s fg bg scale]

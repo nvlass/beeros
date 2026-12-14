@@ -29,6 +29,7 @@
 (def open! c/open!)
 (def canvas! c/canvas!)
 (def show! c/show!)
+(def show-rect! c/show-rect!)
 (def close-canvas! c/close-canvas!)
 (def resize-canvas! c/resize-canvas!)
 (def close! c/close!)

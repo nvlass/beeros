@@ -1,0 +1,221 @@
+;; beermacs.lisp — reading beerlang text line by line: colours, brackets,
+;; indentation, matching parens
+;;
+;; (scan line state) reads one line, starting :code or inside a :string
+;; (strings span lines; comments end with them), and returns
+;;   {:spans [[from to face] ...] :brackets [[col code] ...] :out state}
+;; faces :comment :string :char :keyword :number :constant :special :def.
+;; As in Emacs, a ( in column 0 is taken to start a top-level form, so
+;; nothing scans the file from its start. Results are cached by line.
+
+(ns beermacs.lisp
+  (:require [beer.string :as s]))
+
+(def delims #{32 9 44 40 41 91 93 123 125 34 59})   ; space tab , ( ) [ ] { } " ;
+(def openers #{40 91 123})
+(def closers #{41 93 125})
+(def prefixes #{39 96 126 64 94 35})                ; ' ` ~ @ ^ #
+(def pairs {40 41 91 93 123 125})
+
+;; Forms whose body is indented 2 under the open paren (the rest line up
+;; with their first argument); anything def... or with-... too.
+(def body-forms
+  #{"fn" "let" "loop" "when" "when-not" "when-let" "if-let" "when-some" "if-some"
+    "binding" "doseq" "dotimes" "for" "ns" "try" "catch" "finally" "do" "case"
+    "letfn" "locking" "future" "go" "go-loop" "reify" "proxy" "extend-type"
+    "extend-protocol" "comment" "dosync"})
+
+(def specials
+  #{"if" "cond" "condp" "and" "or" "not" "recur" "throw" "quote" "var" "new" "set!"
+    "->" "->>" "cond->" "some->" "as->" "require" "in-ns" "spawn"})
+
+(def constants #{"nil" "true" "false"})
+
+(defn base-name "The name after a namespace: s/join -> join." [t]
+  (let [i (loop [k (dec (count t))]
+            (cond (<= k 0) -1 (= (int (nth t k)) 47) k :else (recur (dec k))))]
+    (if (> i 0) (subs t (inc i)) t)))
+
+(defn body-form? [head]
+  (let [h (base-name head)]
+    (or (contains? body-forms h) (s/starts-with? h "def") (s/starts-with? h "with-"))))
+
+(defn special? [head]
+  (let [h (base-name head)] (or (body-form? h) (contains? specials h))))
+
+(defn sym-end [l i n]
+  (loop [k i] (if (or (>= k n) (contains? delims (int (nth l k)))) k (recur (inc k)))))
+
+(defn string-end "The index after the closing quote, from i; -1 if the line ends first." [l i n]
+  (loop [k i]
+    (cond (>= k n) -1
+          (= (int (nth l k)) 92) (recur (+ k 2))
+          (= (int (nth l k)) 34) (inc k)
+          :else (recur (inc k)))))
+
+(defn digit? [c] (and (>= c 48) (<= c 57)))
+
+(defn token-face [t head? def?]
+  (let [c (int (nth t 0))]
+    (cond def? :def
+          (= c 58) :keyword
+          (or (digit? c) (and (> (count t) 1) (or (= c 45) (= c 43)) (digit? (int (nth t 1))))) :number
+          (contains? constants t) :constant
+          (and head? (special? t)) :special
+          :else nil)))
+
+(defn scan* [l state]
+  (let [n (count l)]
+    (loop [i 0 st state spans [] brs [] head? false def? false]
+      (cond
+        (>= i n) {:spans spans :brackets brs :out st}
+        (= st :string)
+        (let [j (string-end l i n)]
+          (if (< j 0)
+            {:spans (conj spans [i n :string]) :brackets brs :out :string}
+            (recur j :code (conj spans [i j :string]) brs false false)))
+        :else
+        (let [c (int (nth l i))]
+          (cond
+            (= c 59) {:spans (conj spans [i n :comment]) :brackets brs :out :code}
+            (= c 34) (let [j (string-end l (inc i) n)]
+                       (if (< j 0)
+                         {:spans (conj spans [i n :string]) :brackets brs :out :string}
+                         (recur j :code (conj spans [i j :string]) brs false false)))
+            (contains? openers c) (recur (inc i) :code spans (conj brs [i c]) (= c 40) false)
+            (contains? closers c) (recur (inc i) :code spans (conj brs [i c]) false false)
+            (or (= c 32) (= c 9) (= c 44)) (recur (inc i) :code spans brs head? def?)
+            (= c 92) (let [j (min n (sym-end l (min n (+ i 2)) n))]
+                       (recur j :code (conj spans [i j :char]) brs false false))
+            (contains? prefixes c) (recur (inc i) :code spans brs false false)
+            :else
+            (let [j (sym-end l i n)
+                  t (subs l i j)
+                  f (token-face t head? def?)]
+              (recur j :code (if f (conj spans [i j f]) spans) brs false
+                     (and (= f :special) (s/starts-with? (base-name t) "def"))))))))))
+
+(defonce cache (atom {}))
+
+(defn scan "scan*, cached by [line state]." [l state]
+  (let [k [state l] hit (get @cache k)]
+    (or hit
+        (let [r (scan* l state)]
+          (when (> (count @cache) 4000) (reset! cache {}))
+          (swap! cache assoc k r)
+          r))))
+
+(defn form-start "The nearest row at or above r starting with (, else 0." [lines r]
+  (loop [k r]
+    (cond (<= k 0) 0
+          (s/starts-with? (nth lines k) "(") k
+          :else (recur (dec k)))))
+
+(defn state-at "The state at the start of row r." [lines r]
+  (loop [k (form-start lines r) st :code]
+    (if (>= k r) st (recur (inc k) (:out (scan (nth lines k) st))))))
+
+(defn scans
+  "scan results for rows from, from+1, ... (at most n of them)."
+  [lines from n]
+  (let [end (dec (count lines))]
+    (loop [r from st (state-at lines from) acc []]
+      (if (or (>= (count acc) n) (> r end))
+        acc
+        (let [sc (scan (nth lines r) st)] (recur (inc r) (:out sc) (conj acc sc)))))))
+
+;; ── indentation ───────────────────────────────────────────────────────────
+
+(defn open-at
+  "[stack state]: the brackets still open at the start of row r, as
+  [row col code] (innermost last), and the state there."
+  [lines r]
+  (if (<= r 0)
+    [[] :code]
+    (loop [k (form-start lines (dec r)) st :code stack []]
+      (if (>= k r)
+        [stack st]
+        (let [sc (scan (nth lines k) st)
+              stack (reduce (fn [stk [c code]]
+                              (if (contains? openers code)
+                                (conj stk [k c code])
+                                (if (empty? stk) stk (pop stk))))
+                            stack (:brackets sc))]
+          (recur (inc k) (:out sc) stack))))))
+
+(defn skip-ws [l i n]
+  (loop [k i] (if (and (< k n) (contains? #{32 9 44} (int (nth l k)))) (recur (inc k)) k)))
+
+(defn indent-col
+  "The column row r should start at, or nil inside a string."
+  [lines r]
+  (let [[stack st] (open-at lines r)]
+    (cond
+      (= st :string) nil
+      (empty? stack) 0
+      :else
+      (let [[br bc code] (last stack)]
+        (if (not= code 40)
+          (inc bc)
+          (let [l (nth lines br) n (count l)
+                h0 (inc bc)
+                he (if (and (< h0 n) (not (contains? delims (int (nth l h0))))) (sym-end l h0 n) h0)
+                head (subs l h0 he)
+                k (skip-ws l he n)]
+            (cond (= head "") (inc bc)
+                  (body-form? head) (+ bc 2)
+                  (and (< k n) (not= (int (nth l k)) 59)) k
+                  :else (inc bc))))))))
+
+;; ── matching brackets ─────────────────────────────────────────────────────
+
+(defn brackets-from
+  "[row col code] of the brackets from row r on, at most rows rows."
+  [lines r rows]
+  (let [scs (scans lines r rows)]
+    (loop [i 0 acc []]
+      (if (>= i (count scs))
+        acc
+        (recur (inc i) (reduce (fn [a [c code]] (conj a [(+ r i) c code])) acc (:brackets (nth scs i))))))))
+
+(defn match-back
+  "The opener matching the closer at (row, col), as [row col], or nil."
+  [lines row col]
+  (let [start (form-start lines row)
+        bs (vec (filter (fn [[r c _]] (or (< r row) (<= c col)))
+                        (brackets-from lines start (inc (- row start)))))
+        lst (last bs)]
+    (when (and lst (= (first lst) row) (= (second lst) col) (contains? closers (nth lst 2)))
+      (loop [i (dec (count bs)) depth 0]
+        (when (>= i 0)
+          (let [[r c code] (nth bs i)]
+            (if (contains? closers code)
+              (recur (dec i) (inc depth))
+              (if (= depth 1) [r c] (recur (dec i) (dec depth))))))))))
+
+(defn match-forward
+  "The closer matching the opener at (row, col), as [row col], or nil
+  (looking at most 300 rows down)."
+  [lines row col]
+  (let [bs (filter (fn [[r c _]] (or (> r row) (>= c col))) (brackets-from lines row 300))]
+    (when (and (first bs) (= (second (first bs)) col) (contains? openers (nth (first bs) 2)))
+      (loop [xs bs depth 0]
+        (when (first xs)
+          (let [[r c code] (first xs)]
+            (if (contains? openers code)
+              (recur (rest xs) (inc depth))
+              (if (= depth 1) [r c] (recur (rest xs) (dec depth))))))))))
+
+(defn show-paren
+  "The bracket positions to highlight for point (row, col): the closer
+  before point and its opener, else the opener at point and its closer;
+  [] if neither."
+  [lines row col]
+  (let [l (nth lines row)
+        before (when (> col 0) (int (nth l (dec col))))
+        at (when (< col (count l)) (int (nth l col)))
+        m (when (and before (contains? closers before)) (match-back lines row (dec col)))]
+    (cond m [[row (dec col)] m]
+          (and at (contains? openers at))
+          (let [m2 (match-forward lines row col)] (if m2 [[row col] m2] []))
+          :else [])))

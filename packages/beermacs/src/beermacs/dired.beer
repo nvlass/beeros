@@ -72,7 +72,7 @@
                  (set-buf ed (render (assoc bf :dired (assoc (:dired bf) :entries es)))))
       :else (let [nm (if (= dir "/") "/" (str (e/basename (subs dir 0 (dec (count dir)))) "/"))
                   ed (e/add-buffer ed (assoc (b/new-buffer nm "" nil)
-                                             :keymap dired-map :read-only? true
+                                             :keymap dired-map :read-only? true :mode :dired
                                              :dired {:dir dir :entries es :marks #{}}))]
               (set-buf ed (render (assoc (e/buf ed) :row 1)))))))
 

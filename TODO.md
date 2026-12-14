@@ -175,7 +175,14 @@ Step 2 done (2026-12-14): TAB completion in the minibuffer (files,
 buffers; `//` and `/~/` as in Emacs), addons (`:beermacs {:addons
 [...]}` in /etc/beeros.edn or the profile; packages in /pkg or
 ~/projects, files in ~/src), read-only buffers, `beermacs.dired` (the
-first addon: C-x d, C-x C-j). Dired could later: copy (`C`), mark by
+first addon: C-x d, C-x C-j).
+
+Step 3 done (2026-12-14): Lisp mode (`beermacs.lisp`): clojure-mode
+indentation on TAB/RET (TAB on a region), colours and matching
+brackets in the graphical editor. Next: colours on the tty, faster
+keystrokes with colours (17 ms; cache the window's scans by buffer
+version), an indent spec per form (`(if 1)`-style, from metadata?),
+M-q / C-M-q, M-x. Dired could later: copy (`C`), mark by
 regexp, sort by size/time (`:mtime` needs a date formatter).
 Also ask beerlang for backtraces inspectable after an error (the
 Lisp-machine feel is more the debugger than the editor).

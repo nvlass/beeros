@@ -12,10 +12,14 @@
 ;;
 ;; Mouse: a click moves point (and selects the window), a drag marks a
 ;; region, the wheel scrolls. Windows: C-x 2, C-x 3, C-x o, C-x 0, C-x 1.
+;; Lisp buffers are coloured (beermacs.lisp) and show matching brackets;
+;; a theme may set the colours (:code-comment ... :code-match), else they
+;; follow how light its :field-bg is.
 
 (ns beermacs.gfx
   (:require [beermacs.core :as e]
             [beermacs.buffer :as b]
+            [beermacs.lisp :as lisp]
             [beer.font]
             [beer.ui.theme]))
 
@@ -32,8 +36,26 @@
 
 (defn color [k dflt] (or (beer.ui.theme/color k) dflt))
 
+(def dark-code
+  {:comment 0x7F8C98 :string 0xA3BE8C :char 0xA3BE8C :keyword 0xB48EAD :constant 0xB48EAD
+   :number 0xD08770 :special 0x81A1C1 :def 0x88C0D0 :match 0x4C566A})
+
+(def light-code
+  {:comment 0x808080 :string 0x2E7D32 :char 0x2E7D32 :keyword 0x7B1FA2 :constant 0x7B1FA2
+   :number 0xB35900 :special 0x1F5FA8 :def 0x8B4513 :match 0xC8D8F0})
+
+(defn light? [c]
+  (> (+ (* 299 (bit-and (bit-shift-right c 16) 255)) (* 587 (bit-and (bit-shift-right c 8) 255))
+        (* 114 (bit-and c 255)))
+     128000))
+
+(defn code-colors [bg]
+  (let [base (if (light? bg) light-code dark-code)]
+    (reduce (fn [m k] (assoc m k (color (keyword (str "code-" (name k))) (get base k)))) {} (keys base))))
+
 (defn colors []
-  {:bg       (color :field-bg 0x101418)
+  {:code     (code-colors (color :field-bg 0x101418))
+   :bg       (color :field-bg 0x101418)
    :fg       (color :fg 0xE0E0E0)
    :cursor   (color :accent 0xE8B860)
    :region   (color :selection 0x405880)
@@ -91,6 +113,31 @@
       (when (and (<= r1 r) (<= r r2) (not= [r1 c1] [r2 c2]))
         [(if (= r r1) c1 0) (if (= r r2) c2 (inc (count (b/line bf r))))]))))
 
+(defn clip-spans "Spans [from to face] in a line's columns, as screen columns." [spans left n]
+  (let [out (reduce (fn [acc sp]
+                      (let [a (max 0 (- (first sp) left)) z (min n (- (second sp) left))]
+                        (if (< a z) (conj acc [a z (nth sp 2)]) acc)))
+                    [] spans)]
+    (when (not (empty? out)) out)))
+
+(defn draw-text!
+  "A line's text: the parts in spans in their faces, the rest in fg."
+  [s g x y text spans fg faces]
+  (let [cw (:cw g) n (count text)]
+    (if (nil? spans)
+      (text! s g x y text fg)
+      (loop [i 0 sps spans]
+        (let [sp (first sps)]
+          (cond
+            (>= i n) nil
+            (nil? sp) (text! s g (+ x (* i cw)) y (subs text i) fg)
+            (< i (first sp)) (do (text! s g (+ x (* i cw)) y (subs text i (min n (first sp))) fg)
+                                 (recur (first sp) sps))
+            :else (let [z (min n (second sp))]
+                    (when (< i z)
+                      (text! s g (+ x (* i cw)) y (subs text i z) (or (get faces (nth sp 2)) fg)))
+                    (recur (max i z) (rest sps)))))))))
+
 (defn window-lines
   "The screen lines of one window: text rows, then its mode line."
   [ed g id rect selected?]
@@ -99,7 +146,10 @@
         bf (if selected? (e/buf ed) (or (get (:buffers ed) (:buffer v)) (e/buf ed)))
         n (text-cols rect g) tr (text-rows rect g)
         top (or (:top v) 0) left (or (:left v) 0)
-        prompt? (:prompt ed)]
+        prompt? (:prompt ed)
+        lisp? (= :lisp (:mode bf))
+        scs (when lisp? (lisp/scans (:lines bf) (min top (b/last-row bf)) tr))
+        parens (when (and lisp? selected?) (lisp/show-paren (:lines bf) (:row v) (:col v)))]
     (concat
      (when (< (+ x w) (:w g))           ; the divider: the column right of the window
        [{:x (+ x (* (:cw g) (dec (quot w (:cw g))))) :y y :divider h}])
@@ -109,6 +159,11 @@
                             reg (when (and l selected?) (region-cols bf r))]
                         {:x x :y (+ y (* i (:lh g))) :n n
                          :text (if l (e/visible l left n) "")
+                         :spans (when (and l scs (< i (count scs))) (clip-spans (:spans (nth scs i)) left n))
+                         :match (let [cs (filter (fn [c] (and (>= c 0) (< c n)))
+                                                 (map (fn [p] (- (second p) left))
+                                                      (filter (fn [p] (= (first p) r)) parens)))]
+                                  (when (not (empty? cs)) (vec cs)))
                          :region (when reg [(max 0 (- (first reg) left)) (max 0 (- (second reg) left))])
                          :cursor (when (= r (:row v))
                                    [(- (:col v) left) (if (and selected? (not prompt?)) :solid :box)])}))
@@ -145,7 +200,9 @@
         (beer.gfx/fill-rect-on! s x y w lh (:bg colors))
         (when (and r1 (> r2 r1))
           (beer.gfx/fill-rect-on! s (+ x (* r1 cw)) y (* (- (min r2 n) r1) cw) lh (:region colors)))
-        (text! s g x y (:text l) (:fg colors))
+        (doseq [c (:match l)]
+          (beer.gfx/fill-rect-on! s (+ x (* c cw)) y cw lh (:match (:code colors))))
+        (draw-text! s g x y (:text l) (:spans l) (:fg colors) (:code colors))
         (let [[c kind] (:cursor l)]
           (when (and c (>= c 0) (< c n))
             (let [cx (+ x (* c cw))]

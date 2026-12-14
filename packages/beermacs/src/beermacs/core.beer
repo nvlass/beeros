@@ -16,7 +16,8 @@
 (ns beermacs.core
   (:require [beer.string :as s]
             [beer.help]
-            [beermacs.buffer :as b]))
+            [beermacs.buffer :as b]
+            [beermacs.lisp :as lisp]))
 
 ;; {:redisplay! (fn [ed] ed') :read-key (fn [] key-name)}, or nil: the tty
 (def ^:dynamic *frontend* nil)
@@ -76,11 +77,16 @@
 
 (defn pad [x n] (if (>= (count x) n) (subs x 0 n) (str x (apply str (repeat (- n (count x)) " ")))))
 
+(def mode-names {:lisp "Lisp" :text "Text" :dired "Dired" :help "Help"})
+
+(defn mode-for "The mode for a file name: :lisp for .beer .clj .cljs .cljc .edn, else :text." [path]
+  (if (some (fn [x] (s/ends-with? (or path "") x)) [".beer" ".clj" ".cljs" ".cljc" ".edn"]) :lisp :text))
+
 (defn mode-line-text [bf]
   (str "-" (if (:modified? bf) "**" "--") "- " (:name bf)
        "   L" (inc (:row bf)) " C" (:col bf)
        (if (:file bf) (str "   " (:file bf)) "")
-       "   (beermacs)"))
+       "   (" (get mode-names (:mode bf) "Text") ")"))
 
 (defn mode-line [ed cols]
   (str csi "7m" (pad (mode-line-text (buf ed)) cols) csi "0m"))
@@ -279,12 +285,43 @@
   (edit b/delete-char))
 (def delete-backward-char "Delete the character before point."
   (edit b/delete-backward-char))
-(def newline "Insert a newline and indent like the line before."
-  (edit b/newline-and-indent))
+(defn indent-row
+  "Buffer x with row r indented as Lisp (lisp/indent-col); point keeps
+  its place in the text, or goes to the indentation if it was before it."
+  [x r]
+  (let [l (b/line x r) want (lisp/indent-col (:lines x) r)]
+    (if (nil? want)
+      x
+      (let [have (b/indentation l)
+            nl (str (apply str (repeat want " ")) (subs l have))
+            x2 (assoc-in x [:lines r] nl)]
+        (if (= (:row x) r)
+          (assoc x2 :col (if (<= (:col x) have) want (+ (:col x) (- want have))) :goal nil)
+          x2)))))
+
+(defn lisp? [ed] (= :lisp (:mode (buf ed))))
+
+(def newline* (edit b/newline-and-indent))
+(def lisp-newline (edit (fn [x] (let [y (b/insert x "\n")] (indent-row y (:row y))))))
+
+(defn newline "Insert a newline and indent (as Lisp in a Lisp buffer, else like the line before)." [ed]
+  (if (lisp? ed) (lisp-newline ed) (newline* ed)))
 (def open-line "Insert a newline after point, leaving point where it is."
   (edit (fn [x] (b/goto (b/insert x "\n") (:row x) (:col x)))))
-(def indent "Insert two spaces."
-  (edit (fn [x] (b/insert x "  "))))
+(def two-spaces (edit (fn [x] (b/insert x "  "))))
+
+(def lisp-indent
+  (edit (fn [x]
+          (if (and (:active? x) (:mark x))
+            (let [[a z] (b/ordered (:mark x) (b/point x))]
+              (reduce indent-row x (range (first a) (inc (first z)))))
+            (indent-row x (:row x))))))
+
+(defn indent
+  "Indent the line as Lisp (every line of an active region) in a Lisp
+  buffer; else insert two spaces."
+  [ed]
+  (if (lisp? ed) (lisp-indent ed) (two-spaces ed)))
 
 (defn kill-line
   "Kill to the end of the line, or the newline at its end; repeated kills append."
@@ -441,7 +478,7 @@
       (assoc ed :current existing)
       (let [text (try (beer.fs/slurp path) (catch e nil))]
         (try (beer.user/recent! path) (catch e nil))   ; for the home window's Recent
-        (message (add-buffer ed (b/new-buffer (basename path) (or text "") path))
+        (message (add-buffer ed (assoc (b/new-buffer (basename path) (or text "") path) :mode (mode-for path)))
                  (if text (str "Read " path) "(New file)"))))))
 
 (defn default-dir [ed] (let [f (:file (buf ed))] (if f (dirname f) "/tmp/")))
@@ -472,7 +509,7 @@
   (let [[ed path] (read-minibuffer ed "Write file: " (default-dir ed) complete-file)]
     (if (or (nil? path) (= path "")) ed
         (let [path (clean-path path)]
-          (write-to (update-buf ed (fn [x] (assoc x :name (basename path)))) path)))))
+          (write-to (update-buf ed (fn [x] (assoc x :name (basename path) :mode (mode-for path)))) path)))))
 
 (defn other-buffer [ed]
   (or (first (filter (fn [n] (not= n (:current ed))) (sort (keys (:buffers ed))))) "*scratch*"))
@@ -494,7 +531,7 @@
   (let [nm (:current ed)
         ed (assoc ed :buffers (dissoc (:buffers ed) nm))]
     (if (empty? (:buffers ed))
-      (add-buffer ed (b/new-buffer "*scratch*" "" nil))
+      (add-buffer ed (assoc (b/new-buffer "*scratch*" "" nil) :mode :lisp))
       (assoc ed :current (first (sort (keys (:buffers ed))))))))
 
 (defn list-buffers
@@ -528,7 +565,7 @@
   [ed text]
   (let [prev (:current ed)
         ed (assoc ed :buffers (dissoc (:buffers ed) "*Help*"))
-        ed (add-buffer ed (assoc (b/new-buffer "*Help*" text nil) :keymap help-mode-map))]
+        ed (add-buffer ed (assoc (b/new-buffer "*Help*" text nil) :keymap help-mode-map :mode :help))]
     (update-buf ed (fn [x] (assoc x :prev (if (= prev "*Help*") (:prev (get (:buffers ed) prev)) prev))))))
 
 (defn describe-name [ed nm]
@@ -752,7 +789,7 @@
   []
   (add-buffer {:buffers {} :current nil :kill "" :msg "" :quit? false :last nil
                :screen [] :size [80 24]}
-              (b/end-of-buffer (b/new-buffer "*scratch*" scratch-text nil))))
+              (assoc (b/end-of-buffer (b/new-buffer "*scratch*" scratch-text nil)) :mode :lisp)))
 
 (defn tty-main [files]
   (let [ed (load-addons! (assoc (new-state) :size (beer.tty/size)))

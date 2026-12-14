@@ -169,6 +169,11 @@ Re-frame / Elm shaped: the UI is described as hiccup-like data, each
 window's state is one value, widget handlers are pure, and what the app
 does is in registered event handlers.
 
+A running window keeps the `view` it was given; pass the var,
+`(ui/window! #'view ...)`, and redefining `view` shows at the next
+repaint (vars can be called). beer.ui repaints when the app state
+changes.
+
 ### What you write
 
 A window with a button, and a panel holding three buttons and a text

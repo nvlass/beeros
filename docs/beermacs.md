@@ -33,7 +33,7 @@ gone at reboot).
 | C-SPC, C-w M-w, C-y | mark, kill / copy region, yank |
 | C-/ (C-_, C-x u) | undo |
 | C-s | incremental search (C-s next, DEL back, RET stop, C-g return) |
-| RET, C-o, TAB | newline with indentation, open line, two spaces |
+| RET, C-o, TAB | newline and indent, open line, indent the line (every line of an active region); in a Text buffer RET copies the line's indentation and TAB inserts two spaces |
 | C-x C-e, C-u C-x C-e, C-j, M-: | eval the form before point: value in the echo area / inserted at point / inserted on a new line; eval a typed expression. In the namespace of the buffer's `(ns ...)` form if it is loaded, else `user` |
 | C-u | universal argument for the next command |
 | C-x C-f, C-x C-s, C-x C-w | find file, save, write to another file |
@@ -140,6 +140,32 @@ directly. `read-minibuffer` takes a completion function
   per-font table of glyph offsets (one lookup and one blit a
   character).
 
+## Lisp buffers
+
+Files ending `.beer` `.clj` `.cljs` `.cljc` `.edn`, and `*scratch*`, are
+in Lisp mode (the mode line says `(Lisp)`; `:mode` in the buffer):
+
+- **Indentation** as Emacs's clojure-mode does it: the body of `fn`,
+  `let`, `when`, `def...`, `with-...` and the like 2 under the open
+  paren; other calls line up with their first argument (or 1 in when
+  the head is alone on its line); `[` and `{` 1 in. Inside a string
+  that spans lines, TAB leaves the line alone.
+- **Colours** (graphical): comments, strings and characters, keywords
+  and `nil`/`true`/`false`, numbers, special forms at the head of a
+  list, and the name after a `def...`. Themes may set `:code-comment`
+  `:code-string` `:code-char` `:code-keyword` `:code-constant`
+  `:code-number` `:code-special` `:code-def` `:code-match` in their
+  `:colors`; without them a dark or a light set is picked by how light
+  `:field-bg` is.
+- **Matching brackets** (graphical): with point after a closer or on an
+  opener, both brackets are highlighted.
+
+`beermacs.lisp` does the reading: a line at a time, starting in code or
+inside a string, giving spans, brackets and the state for the next
+line; cached by line. Like Emacs it takes a `(` in column 0 to start a
+top-level form, so it only reads back to there, never from the top of
+the file. The terminal editor indents but has no colours yet.
+
 **Speed** (QEMU on an Apple Silicon Mac, 2026-12-14): a keystroke costs
 about 10 ms (building the screen model ~3 ms, drawing the two or three
 changed lines and showing them the rest); a page down ~30 ms. Measured
@@ -148,8 +174,10 @@ guest idles that long, the host runs QEMU slower for a while (a CPU
 benchmark alone goes from 85 to 125 ms), so time beeros with the CPU
 busy, or the numbers mislead. The first version drew text with
 `beer.font/draw-on!` (several calls per character, ~75 us each): 35 ms
-a keystroke.
+a keystroke. With Lisp colours a keystroke is ~17 ms (36 cached line
+lookups and the bracket match each time); a page down onto lines not
+read yet ~75 ms (colouring 36 new lines ~45 ms).
 
-Not yet: syntax colours, matching parens, lisp indentation, M-x,
+Not yet: colours on the terminal, M-x,
 reverse search, query-replace, a *Messages* buffer, resizing the window,
 `C-c C-k` (save and reload the namespace), a REPL buffer.

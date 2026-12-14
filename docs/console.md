@@ -324,6 +324,14 @@ that one. F10 opens the beer menu; Ctrl-Alt-Space goes to the search
 box; the classic WM's keys still work. A click on the desktop does
 nothing here.
 
+**Changing it live.** The bar holds wrappers that look `view`,
+`events` and `on-key` up each time, so redefining any function in
+`beer.wm.bar` (in its namespace: C-x C-e in beermacs on `bar.beer`, or
+a REPL after `(in-ns 'beer.wm.bar)`) shows at the next repaint;
+`(beer.wm.bar/refresh!)` repaints now. A new event name needs the bar
+reopened. beer.ui repaints only when a window's app state changes,
+which is why `refresh!` sets a counter in it.
+
 Next: the focused program's own menus in the bar (as on the Mac: a
 beer.ui window could publish its menu bar), a desk-accessory row
 (clock, calculator, notes), icons on the desktop (GEM), a trash.

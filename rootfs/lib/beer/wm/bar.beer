@@ -278,11 +278,20 @@
                               :on-change [:bar/search] :on-submit [:bar/first]}]
                 [:label {:id :clock :text (str "  " (:time app) "  ") :fill? false}]])))
 
+;; The bar gets wrappers that look view, events and on-key up when they
+;; run, so redefining them (a REPL, C-x C-e in beermacs) shows at the next
+;; repaint; refresh! repaints now. A new event name needs the bar reopened.
+(defn live-events []
+  (reduce (fn [m k] (assoc m k (fn [app ev] ((get events k) app ev)))) {} (keys events)))
+
+(defn refresh! "Repaint the bar now (after redefining something in it)." []
+  (when @bar (ui/dispatch! @bar [:ui/set [:rev] (nano-time)])))   ; a changed app state repaints
+
 (defn open-bar! [opts]
   (let [offset (get opts :clock-offset 0)
-        w (ui/window! view {:x 0 :y 0 :w (beer.gfx/width) :h (bar-height) :scale 1
+        w (ui/window! (fn [app] (view app)) {:x 0 :y 0 :w (beer.gfx/width) :h (bar-height) :scale 1
                             :frame? false :layer :top :focus? false :click-through? true
-                            :title "bar" :events events
+                            :title "bar" :events (live-events)
                             :app {:query "" :offset offset :time (clock offset)}})]
     (reset! bar w)
     (spawn (fn [] (loop []
@@ -309,7 +318,7 @@
   ([] (start! {}))
   ([opts]
    (when (nil? (:task @c/state))
-     (c/start! (assoc opts :top (bar-height) :on-key on-key :on-desktop (fn [x y] nil)))
+     (c/start! (assoc opts :top (bar-height) :on-key (fn [ev] (on-key ev)) :on-desktop (fn [x y] nil)))
      (open-bar! opts)
      (spawn (fn [] (search/search "beer")))   ; warm the index
      nil)))

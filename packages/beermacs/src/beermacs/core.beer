@@ -371,15 +371,27 @@
 
 ;; ── evaluation ────────────────────────────────────────────────────────────
 
+(defn buffer-ns
+  "The namespace named by the buffer's (ns ...) form, if it is loaded;
+  else user. Evaluation happens there, as with a Clojure REPL in Emacs."
+  [ed]
+  (let [l (some (fn [l] (when (s/starts-with? l "(ns ") l)) (:lines (buf ed)))
+        nm (when l (first (filter (fn [w] (not= w "")) (s/split (subs l 4) " "))))
+        nm (when nm (s/join "" (filter (fn [c] (not (s/includes? "()[]" c))) (s/split nm ""))))
+        sym (when (and nm (not= nm "")) (symbol nm))]
+    (if (and sym (find-ns sym)) sym 'user)))
+
 (defn eval-string
-  "[value-string output] of reading and evaluating s."
-  [text]
-  (let [v (atom nil)
-        out (with-out-str
-              (binding [*err* *out*]
-                (reset! v (try (pr-str (eval (read-string text)))
-                               (catch e (str "Error: " (if (map? e) (or (:message e) (pr-str e)) (pr-str e))))))))]
-    [@v out]))
+  "[value-string output] of reading and evaluating s in namespace ns
+  (default user)."
+  ([text] (eval-string text 'user))
+  ([text ns]
+   (let [v (atom nil)
+         out (with-out-str
+               (binding [*err* *out* *ns* ns]
+                 (reset! v (try (pr-str (eval (read-string text)))
+                                (catch e (str "Error: " (if (map? e) (or (:message e) (pr-str e)) (pr-str e))))))))]
+     [@v out])))
 
 (defn last-sexp [ed]
   (let [x (buf ed) p (b/sexp-before x)]
@@ -392,7 +404,7 @@
   (let [text (last-sexp ed)]
     (if (nil? text)
       (message ed "No sexp before point")
-      (let [[v out] (eval-string text)
+      (let [[v out] (eval-string text (buffer-ns ed))
             first-out (first (filter (fn [l] (not= (s/trim l) "")) (s/split out "\n")))]
         (if (:arg ed)
           (update-buf ed (fn [x] (b/insert (b/snapshot x) (str " " v))))
@@ -404,7 +416,7 @@
   (let [text (last-sexp ed)]
     (if (nil? text)
       (message ed "No sexp before point")
-      (let [[v out] (eval-string text)]
+      (let [[v out] (eval-string text (buffer-ns ed))]
         (update-buf ed (fn [x] (b/insert (b/snapshot x) (str "\n" (s/join "" (s/split out "\r")) v "\n"))))))))
 
 (defn eval-expression
@@ -413,7 +425,7 @@
   (let [[ed text] (read-minibuffer ed "Eval: " "")]
     (if (or (nil? text) (= text ""))
       ed
-      (message ed (str "=> " (first (eval-string text)))))))
+      (message ed (str "=> " (first (eval-string text (buffer-ns ed))))))))
 
 ;; ── files and buffers ─────────────────────────────────────────────────────
 

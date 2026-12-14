@@ -170,6 +170,13 @@ and one blit a character). A keystroke ~10 ms, a page down ~30 ms
 only the changed lines' maps (the screen model is ~3 ms), scroll with
 `copy-rect-on!`. Next, after feedback: syntax colours, paren matching,
 Lisp indentation, M-x, resizing.
+
+Step 2 done (2026-12-14): TAB completion in the minibuffer (files,
+buffers; `//` and `/~/` as in Emacs), addons (`:beermacs {:addons
+[...]}` in /etc/beeros.edn or the profile; packages in /pkg or
+~/projects, files in ~/src), read-only buffers, `beermacs.dired` (the
+first addon: C-x d, C-x C-j). Dired could later: copy (`C`), mark by
+regexp, sort by size/time (`:mtime` needs a date formatter).
 Also ask beerlang for backtraces inspectable after an error (the
 Lisp-machine feel is more the debugger than the editor).
 

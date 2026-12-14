@@ -17,6 +17,9 @@
  ;; The look (docs/ui.md): a namespace defining `theme`, from
  ;; /lib/beer/themes (beer.themes.classic, beer.themes.paper)
  :ui       {:theme beer.themes.classic}
+ ;; The editor (docs/beermacs.md): addons, namespaces required when it
+ ;; starts (packages in /pkg or ~/projects, files in ~/src)
+ :beermacs {:addons [beermacs.dired]}
  ;; Networking: :native false for the pure-beerlang checksum (slower,
  ;; readable); interface addresses (beer.net/configure!), here QEMU's user
  ;; network (make run NET=1). Interfaces that aren't there are skipped.

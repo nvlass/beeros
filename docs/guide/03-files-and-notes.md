@@ -70,6 +70,7 @@ first:
 | C-x C-s | save |
 | C-x C-f | open another file |
 | C-x b | switch between open files |
+| C-x d | a directory: RET opens, ^ goes up, d marks, x deletes |
 | C-x 2, C-x 3 | split the window: one above the other, side by side |
 | C-x o, C-x 1 | the next window, only this one |
 | C-g | cancel the command you are typing |
@@ -77,7 +78,8 @@ first:
 
 M is Alt. If Alt doesn't reach beeros, press Escape and then the key
 (Escape f is M-f). The mouse works too: click to move the cursor,
-drag to mark a region, the wheel to scroll.
+drag to mark a region, the wheel to scroll. When it asks for a file
+name, **Tab** completes it.
 
 It knows Lisp too: **C-x C-e** runs the expression before the cursor
 and shows its value at the bottom, and **C-h f** explains the name at

@@ -97,7 +97,8 @@ beeros/
 │                         image.beer (beer.image: BMP), srv.beer (beer.srv: /srv named channels)
 ├── packages/<name>/   ← packages (beer.edn, src/, assets/) → /pkg/<name>.tar:
 │                         hello (sample), beermacs (editor, docs/beermacs.md: graphical `beermacs.gfx`
-│                         by default, `-nw` on the tty), bounce (canvas demo),
+│                         by default, `-nw` on the tty; addons such as `beermacs.dired` from
+│                         `:beermacs {:addons [...]}` in the settings), bounce (canvas demo),
 │                         files (file browser on beer.ui: menus, list, dialog),
 │                         files-obj (the same in beer.ui.objects)
 ├── scripts/qemu-drive.py ← scripted REPL + monitor/QMP input for QEMU tests

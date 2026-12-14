@@ -29,8 +29,15 @@
 ;;  :last nil :screen [rows drawn last time]}
 
 (defn buf [ed] (get (:buffers ed) (:current ed)))
-(defn update-buf [ed f] (assoc-in ed [:buffers (:current ed)] (f (buf ed))))
 (defn message [ed m] (assoc ed :msg m))
+(defn update-buf
+  "Apply f to the current buffer; a read-only one (:read-only?) keeps its
+  text (the commands that make it set :lines directly)."
+  [ed f]
+  (let [x (buf ed) y (f x)]
+    (if (and (:read-only? x) (not= (:lines x) (:lines y)))
+      (message ed "Buffer is read-only")
+      (assoc-in ed [:buffers (:current ed)] y))))
 
 (defn unique-name [ed nm]
   (if (nil? (get (:buffers ed) nm))
@@ -42,6 +49,9 @@
     (assoc (assoc-in ed [:buffers nm] (assoc bf :name nm)) :current nm)))
 
 ;; ── display ───────────────────────────────────────────────────────────────
+
+(defn echo-text "The echo area: the prompt and its completions, or the message." [ed]
+  (if (:prompt ed) (str (:prompt ed) (or (:prompt-tail ed) "")) (or (:msg ed) "")))
 
 (defn text-rows [ed] (- (second (:size ed)) 2))
 
@@ -87,7 +97,7 @@
                                         "")))
                             (range h))
                        [(mode-line ed cols)]))
-          (visible (or (:prompt ed) (:msg ed) "") 0 cols))))
+          (visible (echo-text ed) 0 cols))))
 
 (defn tty-redisplay!
   "Rewrite the rows that changed since last time, then place the cursor."
@@ -117,7 +127,7 @@
   "\"C-x\", \"M-f\", \"RET\", \"a\" for a beer.tty keystroke."
   [k]
   (if (:char k)
-    (:char k)
+    (if (= (:char k) "\t") "TAB" (:char k))
     (let [m  (or (:mods k) #{})
           ;; a keyboard chord names the key's character, shifted: M-S-, is M-<
           ch (beer.input/key->char {:type :key :down? true :key (:key k)
@@ -135,18 +145,80 @@
 
 ;; ── the minibuffer ────────────────────────────────────────────────────────
 
+(defn common-prefix "The longest string all of xs start with." [xs]
+  (reduce (fn [a x]
+            (let [n (min (count a) (count x))]
+              (subs a 0 (loop [i 0] (if (and (< i n) (= (nth a i) (nth x i))) (recur (inc i)) i)))))
+          (first xs) (rest xs)))
+
+(defn last-slash [x]
+  (loop [i (dec (count x))]
+    (cond (< i 0) -1 (= (nth x i) (nth "/" 0)) i :else (recur (dec i)))))
+
+(defn index-of-last [x pat]
+  (loop [i (- (count x) (count pat))]
+    (cond (< i 0) -1 (= (subs x i (+ i (count pat))) pat) i :else (recur (dec i)))))
+
+(defn clean-path
+  "A typed path as Emacs reads it: after a // it starts again at /, after
+  /~/ at your home."
+  [p]
+  (let [a (index-of-last p "//") b (index-of-last p "/~/")]
+    (cond (and (>= a 0) (> a b)) (subs p (inc a))
+          (>= b 0) (subs p (inc b))
+          :else p)))
+
+(defn complete-file
+  "Completions for a path being typed: {:base dir :names [...]},
+  directories with a trailing /."
+  [input]
+  (let [input (clean-path input)
+        i (last-slash input)]
+    (if (< i 0)
+      {:base "" :names [] :input input}
+      (let [base (subs input 0 (inc i)) pre (subs input (inc i))
+            names (try (beer.fs/ls base) (catch e []))
+            names (filter (fn [n] (and (s/starts-with? n pre)
+                                       (or (s/starts-with? pre ".") (not (s/starts-with? n ".")))))
+                          names)]
+        {:base base :input input
+         :names (sort (map (fn [n] (if (= :dir (try (:type (beer.fs/stat (str base n))) (catch e nil)))
+                                     (str n "/") n))
+                           names))}))))
+
+(defn complete-from
+  "A completion function over a collection of names."
+  [names]
+  (fn [input] {:base "" :names (sort (filter (fn [n] (s/starts-with? n input)) names))}))
+
+(defn complete-input
+  "Tab: [new input, what to show after it]."
+  [complete input]
+  (let [c (complete input) names (:names c) base (:base c)
+        input (or (:input c) input)]
+    (cond (empty? names) [input "   [No match]"]
+          (= 1 (count names)) [(str base (first names)) (if (= input (str base (first names))) "   [Sole completion]" nil)]
+          :else (let [p (str base (common-prefix names))]
+                  [(if (> (count p) (count input)) p input)
+                   (str "   {" (s/join " | " names) "}")]))))
+
 (defn read-minibuffer
-  "Read a line in the minibuffer after prompt; nil on C-g."
-  [ed prompt initial]
-  (loop [ed ed input initial]
-    (let [ed (redisplay! (assoc ed :prompt (str prompt input)))
-          k  (read-key)]
-      (cond (= k "RET") [(assoc ed :prompt nil) input]
-            (= k "C-g") [(message (assoc ed :prompt nil) "Quit") nil]
-            (= k "DEL") (recur ed (if (> (count input) 0) (subs input 0 (dec (count input))) input))
-            (= (count k) 1) (recur ed (str input k))
-            (= k "SPC") (recur ed (str input " "))
-            :else (recur ed input)))))
+  "Read a line in the minibuffer after prompt; nil on C-g. complete, if
+  given, is a fn from the input to {:base :names} for Tab
+  (complete-file, complete-from)."
+  ([ed prompt initial] (read-minibuffer ed prompt initial nil))
+  ([ed prompt initial complete]
+   (loop [ed ed input initial tail nil]
+     (let [ed (redisplay! (assoc ed :prompt (str prompt input) :prompt-tail tail))
+           k  (read-key)
+           done (fn [ed] (assoc ed :prompt nil :prompt-tail nil))]
+       (cond (= k "RET") [(done ed) input]
+             (= k "C-g") [(message (done ed) "Quit") nil]
+             (and complete (= k "TAB")) (let [r (complete-input complete input)] (recur ed (first r) (second r)))
+             (= k "DEL") (recur ed (if (> (count input) 0) (subs input 0 (dec (count input))) input) nil)
+             (= (count k) 1) (recur ed (str input k) nil)
+             (= k "SPC") (recur ed (str input " ") nil)
+             :else (recur ed input tail))))))
 
 (defn y-or-n? [ed question]
   (loop [ed ed]
@@ -365,8 +437,8 @@
 (defn find-file
   "Open a file in a buffer (C-x C-f)."
   [ed]
-  (let [[ed path] (read-minibuffer ed "Find file: " (default-dir ed))]
-    (if (or (nil? path) (= path "")) ed (find-file-noselect ed path))))
+  (let [[ed path] (read-minibuffer ed "Find file: " (default-dir ed) complete-file)]
+    (if (or (nil? path) (= path "")) ed (find-file-noselect ed (clean-path path)))))
 
 (defn write-to [ed path]
   (try
@@ -379,15 +451,16 @@
   [ed]
   (let [x (buf ed)]
     (cond (:file x) (if (:modified? x) (write-to ed (:file x)) (message ed "(No changes need to be saved)"))
-          :else (let [[ed path] (read-minibuffer ed "File to save in: " (default-dir ed))]
-                  (if (or (nil? path) (= path "")) ed (write-to ed path))))))
+          :else (let [[ed path] (read-minibuffer ed "File to save in: " (default-dir ed) complete-file)]
+                  (if (or (nil? path) (= path "")) ed (write-to ed (clean-path path)))))))
 
 (defn write-file
   "Save the buffer to another file (C-x C-w)."
   [ed]
-  (let [[ed path] (read-minibuffer ed "Write file: " (default-dir ed))]
+  (let [[ed path] (read-minibuffer ed "Write file: " (default-dir ed) complete-file)]
     (if (or (nil? path) (= path "")) ed
-        (write-to (update-buf ed (fn [x] (assoc x :name (basename path)))) path))))
+        (let [path (clean-path path)]
+          (write-to (update-buf ed (fn [x] (assoc x :name (basename path)))) path)))))
 
 (defn other-buffer [ed]
   (or (first (filter (fn [n] (not= n (:current ed))) (sort (keys (:buffers ed))))) "*scratch*"))
@@ -396,7 +469,8 @@
   "Switch to another buffer, making it if needed (C-x b)."
   [ed]
   (let [dflt (other-buffer ed)
-        [ed nm] (read-minibuffer ed (str "Switch to buffer (default " dflt "): ") "")]
+        [ed nm] (read-minibuffer ed (str "Switch to buffer (default " dflt "): ") ""
+                                 (complete-from (keys (:buffers ed))))]
     (cond (nil? nm) ed
           (= nm "") (assoc ed :current dflt)
           (get (:buffers ed) nm) (assoc ed :current nm)
@@ -645,6 +719,22 @@
 
 (defonce last-state (atom nil))   ; the editor state at exit, for a look at the REPL
 
+;; Addons: namespaces listed under :beermacs {:addons [...]} in
+;; /etc/beeros.edn or ~/profile.edn, required when the editor starts (a
+;; package in /pkg or ~/projects, or a file in ~/src). Requiring one is
+;; all it takes: it defines commands and binds keys.
+
+(defn addons "The addon namespaces in the settings." []
+  (try (vec (get-in (beer.user/profile) [:beermacs :addons])) (catch e [])))
+
+(defn load-addons!
+  "Require each addon not loaded yet; failures go to the echo area."
+  [ed]
+  (reduce (fn [ed n]
+            (try (require n) ed
+                 (catch e (message ed (str "Addon " n ": " (if (map? e) (:message e) (pr-str e)))))))
+          ed (addons)))
+
 (defn new-state
   "A fresh editor: *scratch* and nothing else."
   []
@@ -653,7 +743,7 @@
               (b/end-of-buffer (b/new-buffer "*scratch*" scratch-text nil))))
 
 (defn tty-main [files]
-  (let [ed (assoc (new-state) :size (beer.tty/size))
+  (let [ed (load-addons! (assoc (new-state) :size (beer.tty/size)))
         ed (reduce find-file-noselect ed files)]
     (beer.tty/ctrl-c-key! true)
     (beer.tty/write! (str csi "H" csi "2J"))

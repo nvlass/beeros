@@ -40,6 +40,7 @@ gone at reboot).
 | C-x b, C-x k, C-x C-b | switch to / kill / list buffers |
 | C-h f, C-h a, C-h k | describe a name (default: the one at point), apropos, describe a key — into `*Help*` (RET on a name follows it, q goes back); same data as F1 / `beer.help` |
 | C-l, C-g, C-x C-c | recenter, quit the current command, exit |
+| C-x d, C-x C-j | dired: a directory (below), the current file's directory |
 | C-x 2, C-x 3 | split the window: one above the other, side by side (graphical) |
 | C-x o, C-x 0, C-x 1 | the next window, close this one, close the others |
 
@@ -48,9 +49,67 @@ in, a drag marks a region (shown while it is active: after C-SPC or a
 drag, until the next edit or C-g), the wheel scrolls the selected
 window.
 
+**The minibuffer.** TAB completes file names (C-x C-f, C-x C-w, C-x d)
+and buffer names (C-x b): as far as the choices agree, and the choices
+are listed after the cursor, `{a | b}`. As in Emacs, `//` in a typed
+path starts again at `/` and `/~/` at your home, so you don't have to
+delete the default directory first.
+
 ESC works as Meta (ESC f = M-f), for when Alt doesn't reach the guest.
 Ctrl-C is a key while beermacs runs (`beer.tty/ctrl-c-key!`); Ctrl-\
 still interrupts it, and the terminal is restored on the way out.
+
+## Dired
+
+`beermacs.dired`, an addon: a directory as a read-only buffer, a line
+per entry (size or `dir`, then the name; `..` first, then directories,
+then files).
+
+| key | does |
+|---|---|
+| RET, f | open the file, or the directory in its own dired buffer |
+| ^ | the parent directory |
+| n, p, SPC | next, previous line |
+| d, u | mark for deletion (`D`), unmark |
+| x | delete the marked ones, after asking (directories must be empty) |
+| R | rename or move (a target ending in `/` keeps the name) |
+| + | make a directory |
+| g | read the directory again |
+| q | close the buffer |
+
+## Addons
+
+An addon is a namespace that defines commands and binds keys, as
+`beermacs.dired` does at its end:
+
+```clojure
+(swap! beermacs.core/ctl-x-map assoc "d" #'dired "C-j" #'dired-jump)
+```
+
+The editor requires the namespaces listed under `:beermacs {:addons
+[...]}` when it starts; a missing or broken one is reported in the echo
+area and the rest load. The system's list is in `/etc/beeros.edn`
+(`[beermacs.dired]`); one in `~/profile.edn` replaces it for you
+(vectors don't merge, so list dired too if you want it):
+
+```clojure
+{:beermacs {:addons [beermacs.dired my.wordcount]}}
+```
+
+Where an addon lives:
+
+- **Shared**: a package in `/pkg` (beermacs's own addons are in its
+  package, `/pkg/beermacs.tar`). Installing is copying the tar,
+  removing is deleting it.
+- **Yours**: a project in `~/projects` (`beer.pkg/new!`; `pack!` makes
+  the tar to share), or a file in `~/src` for something small.
+
+A buffer can have its own keymap (`:keymap`, an atom; looked up before
+the global keys) and be `:read-only?` (commands that would change its
+text say so instead); dired is both. Its own code sets `:lines`
+directly. `read-minibuffer` takes a completion function
+(`complete-file`, `(complete-from names)`, or any fn from the input to
+`{:base :names}`).
 
 ## Inside
 

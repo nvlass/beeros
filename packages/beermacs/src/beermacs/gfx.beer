@@ -117,9 +117,9 @@
        :active? selected?}])))
 
 (defn echo-line [ed g]
-  (let [t (or (:prompt ed) (:msg ed) "")]
-    {:x 0 :y (- (:h g) (:lh g)) :n (quot (:w g) (:cw g)) :text t
-     :cursor (when (:prompt ed) [(count t) :solid])}))
+  (let [t (e/echo-text ed)]
+    {:x 0 :y (- (:h g) (:lh g)) :n (quot (:w g) (:cw g)) :text (e/visible t 0 (quot (:w g) (:cw g)))
+     :cursor (when (:prompt ed) [(count (:prompt ed)) :solid])}))
 
 (defn screen-lines [ed g]
   (let [rs (window-rects ed g)]
@@ -282,8 +282,8 @@
     (reset! pending [])
     (beer.ui.theme/on-change! :beermacs (fn [_] (offer! (:events c) {:type :ui/theme})))
     (try
-      (let [ed (or @e/last-state (e/new-state))
-            ed (assoc ed :quit? false :gfx nil :prompt nil :msg "")
+      (let [ed (assoc (or @e/last-state (e/new-state)) :quit? false :gfx nil :prompt nil :msg "")
+            ed (e/load-addons! ed)
             ed (reduce open-file ed files)]
         (reset! e/last-state (dissoc (run c ed) :gfx)))
       (finally

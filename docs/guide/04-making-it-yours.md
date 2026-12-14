@@ -24,6 +24,7 @@ These are the keys a profile may set:
  :console {:wm {:ns beer.wm.classic        ; the window manager
                 :clock-offset 120}}        ; the bar's clock: minutes from UTC
  :home    false                            ; don't open Home at login
+ :beermacs {:addons [beermacs.dired]}      ; the editor's addons (chapter 3)
  :shadow  true}                            ; ~/src ahead of /lib (below)
 ```
 

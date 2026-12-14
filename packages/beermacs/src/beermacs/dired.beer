@@ -1,0 +1,192 @@
+;; beermacs.dired — directories as buffers, after Emacs's dired
+;;
+;; An addon (docs/beermacs.md "Addons"): requiring it binds C-x d and
+;; C-x C-j; /etc/beeros.edn lists it under :beermacs {:addons [...]}.
+;;
+;;   RET, f  open the file or directory     ^  the parent directory
+;;   n, p    next, previous line             g  read the directory again
+;;   d, u    mark for deletion, unmark       x  delete the marked ones
+;;   R       rename or move                  +  make a directory
+;;   q       close the buffer
+;;
+;; The buffer is read-only; its :dired map {:dir :entries :marks} is what
+;; the lines are drawn from.
+
+(ns beermacs.dired
+  (:require [beer.string :as s]
+            [beermacs.buffer :as b]
+            [beermacs.core :as e]))
+
+(def name-col 12)               ; where names start on a line
+
+(defn dir-path "dir expanded (~), ending in /." [dir]
+  (let [d (beer.fs/expand dir)] (if (s/ends-with? d "/") d (str d "/"))))
+
+(defn parent "The directory above dir (/ for /)." [dir]
+  (if (= dir "/") "/" (e/dirname (subs dir 0 (dec (count dir))))))
+
+(defn entries
+  "The directory's entries, {:name :dir? :size}: .. first, then
+  directories, then files, each sorted by name."
+  [dir]
+  (let [names (sort (filter (fn [n] (not (or (= n ".") (= n "..")))) (beer.fs/ls dir)))
+        es (map (fn [n] (let [st (try (beer.fs/stat (str dir n)) (catch e nil))]
+                          {:name n :dir? (= :dir (:type st)) :size (or (:size st) 0)}))
+                names)]
+    (vec (concat (if (= dir "/") [] [{:name ".." :dir? true :size 0}])
+                 (filter :dir? es)
+                 (filter (fn [x] (not (:dir? x))) es)))))
+
+(defn pad-left [x n]
+  (let [x (str x)] (str (apply str (repeat (max 0 (- n (count x))) " ")) x)))
+
+(defn entry-line [en marked?]
+  (str (if marked? "D " "  ")
+       (if (:dir? en) "     dir" (pad-left (:size en) 8))
+       "  " (:name en) (if (and (:dir? en) (not= (:name en) "..")) "/" "")))
+
+(defn render
+  "The buffer's lines from its :dired map; point stays on its row, at the name."
+  [bf]
+  (let [d (:dired bf)
+        lines (vec (cons (str "  " (:dir d) ":")
+                         (map (fn [en] (entry-line en (contains? (:marks d) (:name en))))
+                              (:entries d))))
+        row (min (max 1 (:row bf)) (dec (count lines)))]
+    (assoc bf :lines lines :row row :col (if (> (count lines) 1) name-col 0) :modified? false)))
+
+(defn set-buf [ed bf] (assoc-in ed [:buffers (:current ed)] bf))
+
+;; Filled in at the end; defonce, so buffers keep their keymap across a reload
+(defonce dired-map (atom {}))
+
+(defn dired-noselect
+  "Show directory dir in its dired buffer (made, or read again)."
+  [ed dir]
+  (let [dir (dir-path dir)
+        es (try (entries dir) (catch e nil))
+        existing (some (fn [bf] (when (= dir (:dir (:dired bf))) (:name bf))) (vals (:buffers ed)))]
+    (cond
+      (nil? es) (e/message ed (str "Cannot read " dir))
+      existing (let [ed (assoc ed :current existing) bf (e/buf ed)]
+                 (set-buf ed (render (assoc bf :dired (assoc (:dired bf) :entries es)))))
+      :else (let [nm (if (= dir "/") "/" (str (e/basename (subs dir 0 (dec (count dir)))) "/"))
+                  ed (e/add-buffer ed (assoc (b/new-buffer nm "" nil)
+                                             :keymap dired-map :read-only? true
+                                             :dired {:dir dir :entries es :marks #{}}))]
+              (set-buf ed (render (assoc (e/buf ed) :row 1)))))))
+
+(defn dired
+  "Open a directory as a list of its files (C-x d)."
+  [ed]
+  (let [[ed dir] (e/read-minibuffer ed "Dired (directory): " (e/default-dir ed) e/complete-file)]
+    (if (or (nil? dir) (= dir "")) ed (dired-noselect ed (e/clean-path dir)))))
+
+(defn dired-jump
+  "Open the current file's directory, on its line (C-x C-j)."
+  [ed]
+  (let [f (:file (e/buf ed))
+        ed (dired-noselect ed (if f (e/dirname f) (e/default-dir ed)))
+        bf (e/buf ed)
+        i (when f (some (fn [i] (when (= (:name (nth (:entries (:dired bf)) i)) (e/basename f)) i))
+                        (range (count (:entries (:dired bf))))))]
+    (if (and i (:dired bf)) (set-buf ed (render (assoc bf :row (inc i)))) ed)))
+
+(defn entry-at "The entry on point's line, or nil." [ed]
+  (let [bf (e/buf ed) r (:row bf)]
+    (when (and (:dired bf) (> r 0)) (get (:entries (:dired bf)) (dec r)))))
+
+(defn path-of [ed en] (str (:dir (:dired (e/buf ed))) (:name en)))
+
+(defn find-entry
+  "Open the file or directory on this line (RET)."
+  [ed]
+  (let [en (entry-at ed) dir (:dir (:dired (e/buf ed)))]
+    (cond (nil? en) ed
+          (= (:name en) "..") (dired-noselect ed (parent dir))
+          (:dir? en) (dired-noselect ed (str dir (:name en)))
+          :else (e/find-file-noselect ed (path-of ed en)))))
+
+(defn up "The parent directory (^)." [ed]
+  (dired-noselect ed (parent (:dir (:dired (e/buf ed))))))
+
+(defn move [ed dr]
+  (let [bf (e/buf ed)]
+    (set-buf ed (assoc bf :row (min (max 1 (+ (:row bf) dr)) (b/last-row bf)) :col name-col))))
+
+(defn next-entry "The next line (n)." [ed] (move ed 1))
+(defn previous-entry "The previous line (p)." [ed] (move ed -1))
+
+(defn set-mark [ed on?]
+  (let [en (entry-at ed) bf (e/buf ed)]
+    (if (or (nil? en) (= (:name en) ".."))
+      ed
+      (let [marks (:marks (:dired bf))
+            marks (if on? (conj marks (:name en)) (disj marks (:name en)))]
+        (move (set-buf ed (render (assoc-in bf [:dired :marks] marks))) 1)))))
+
+(defn mark-delete "Mark this line's file for deletion (d)." [ed] (set-mark ed true))
+(defn unmark "Remove this line's mark (u)." [ed] (set-mark ed false))
+
+(defn refresh
+  "Read the directory again (g); marks on names still there stay."
+  [ed]
+  (let [bf (e/buf ed) d (:dired bf) es (entries (:dir d))
+        names (set (map :name es))]
+    (set-buf ed (render (assoc bf :dired (assoc d :entries es
+                                                  :marks (set (filter (fn [n] (contains? names n)) (:marks d)))))))))
+
+(defn err-text [x] (if (map? x) (:message x) (pr-str x)))
+
+(defn execute
+  "Delete the files marked with d, after asking (x). Directories must be
+  empty."
+  [ed]
+  (let [d (:dired (e/buf ed)) marked (sort (:marks d))]
+    (if (empty? marked)
+      (e/message ed "No files marked for deletion")
+      (let [[ed yes?] (e/y-or-n? ed (str "Delete " (s/join ", " marked) "?"))]
+        (if (not yes?)
+          ed
+          (let [failed (filter (fn [x] x)
+                               (map (fn [n]
+                                      (let [p (str (:dir d) n)]
+                                        (try (if (= :dir (:type (beer.fs/stat p))) (beer.fs/rmdir! p) (beer.fs/rm! p))
+                                             nil
+                                             (catch x (str n ": " (err-text x))))))
+                                    marked))
+                ed (refresh ed)]
+            (e/message ed (if (empty? failed) (str "Deleted " (count marked)) (s/join "; " failed)))))))))
+
+(defn rename
+  "Rename or move this line's file (R)."
+  [ed]
+  (let [en (entry-at ed)]
+    (if (or (nil? en) (= (:name en) ".."))
+      ed
+      (let [from (path-of ed en)
+            [ed to] (e/read-minibuffer ed (str "Rename " (:name en) " to: ") from e/complete-file)]
+        (if (or (nil? to) (= to "") (= to from))
+          ed
+          (let [to (e/clean-path to)
+                to (if (s/ends-with? to "/") (str to (:name en)) to)]
+            (try (beer.fs/mv! from (beer.fs/expand to))
+                 (e/message (refresh ed) (str "Renamed to " to))
+                 (catch x (e/message ed (err-text x))))))))))
+
+(defn make-directory
+  "Make a directory (+)."
+  [ed]
+  (let [[ed p] (e/read-minibuffer ed "Create directory: " (:dir (:dired (e/buf ed))) e/complete-file)]
+    (if (or (nil? p) (= p ""))
+      ed
+      (try (beer.fs/mkdir! (beer.fs/expand (e/clean-path p)))
+           (refresh ed)
+           (catch x (e/message ed (err-text x)))))))
+
+(reset! dired-map
+  {"RET" #'find-entry "f" #'find-entry "^" #'up "n" #'next-entry "p" #'previous-entry
+         "SPC" #'next-entry "d" #'mark-delete "u" #'unmark "x" #'execute "R" #'rename
+         "+" #'make-directory "g" #'refresh "q" #'e/kill-buffer})
+
+(swap! e/ctl-x-map assoc "d" #'dired "C-j" #'dired-jump)

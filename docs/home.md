@@ -55,7 +55,8 @@ other `:ui` keys):
 {:name     "Nikos"                       ; shown in the bar and the picker
  :ui       {:theme beer.themes.paper}
  :console  {:wm {:clock-offset 120}}     ; minutes from UTC
- :keyboard {:layout :us}}
+ :keyboard {:layout :us}
+ :beermacs {:addons [beermacs.dired]}}  ; editor addons (docs/beermacs.md)
 ```
 
 System keys (`:net`, `:reload`, `:hostname`) stay the system's. Some
@@ -185,7 +186,7 @@ Opened at login (and from the beer menu, "Home"). A beer.ui window:
 ## Built (step 1, 2026-12-12)
 
 - `/lib/beer/user.beer`: `users`, `info`, `current`, `home`, `path`,
-  `uid`, `display-name`, `profile` (only `:name :ui :console :keyboard`
+  `uid`, `display-name`, `profile` (only `:name :ui :console :keyboard :home :beermacs`
   from the profile; maps merge at every depth), `add!` (valid logins:
   a-z first, then a-z 0-9 - _; uids from 1000), `make-home!`, `login!`
   (`{:boot? true}` leaves the theme and `~/init.beer` to

@@ -19,7 +19,7 @@
 (def home-root "/home")
 
 ;; Keys a profile may set; the rest of /etc/beeros.edn is the system's.
-(def personal-keys [:name :ui :console :keyboard :home])
+(def personal-keys [:name :ui :console :keyboard :home :beermacs])
 
 (defonce session (atom nil))       ; {:user "beer" :home "/home/beer"}
 

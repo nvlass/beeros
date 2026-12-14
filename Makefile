@@ -143,7 +143,7 @@ DEBUGFS    ?= $(firstword $(wildcard /opt/homebrew/opt/e2fsprogs/sbin/debugfs /u
 DISK_SIZE  ?= 16M
 DISK_IMG    = build/disk.img
 ROOTFS_STAGE = build/rootfs
-ROOTFS_BEERLANG_LIBS = string json test digest crypto tar hive hive/node hive/wire
+ROOTFS_BEERLANG_LIBS = string json json/pure test digest crypto tar hive hive/node hive/wire bench
 ROOTFS_DIRS = bin etc lib/beer pkg share/fonts srv tmp var home/beer/src home/beer/projects home/beer/notes
 
 # The image is writable (ext2 writes): running never rebuilds an existing
@@ -165,7 +165,7 @@ disk-present:
 PACKAGES = $(notdir $(wildcard packages/*))
 PKG_TAR  = COPYFILE_DISABLE=1 tar --format ustar
 
-$(DISK_IMG): Makefile $(shell find rootfs packages docs lib -type f) $(patsubst %,$(BEER_ROOT)/lib/beer/%.beer,$(ROOTFS_BEERLANG_LIBS))
+$(DISK_IMG): Makefile $(shell find rootfs packages docs lib -type f) $(patsubst %,$(BEER_ROOT)/lib/beer/%.beer,$(ROOTFS_BEERLANG_LIBS)) $(BEER_ROOT)/lib/core.beer
 	rm -rf $(ROOTFS_STAGE)
 	if [ -f $@ ]; then mv $@ $@.bak; fi
 	mkdir -p $(addprefix $(ROOTFS_STAGE)/,$(ROOTFS_DIRS))
@@ -174,6 +174,8 @@ $(DISK_IMG): Makefile $(shell find rootfs packages docs lib -type f) $(patsubst 
 	  mkdir -p $(ROOTFS_STAGE)/lib/beer/$$(dirname $$l) && \
 	  cp $(BEER_ROOT)/lib/beer/$$l.beer $(ROOTFS_STAGE)/lib/beer/$$l.beer || exit 1; \
 	done
+	# beer.core is compiled into the kernel; its source is here to read, off the load path
+	mkdir -p $(ROOTFS_STAGE)/share/src/beerlang && cp $(BEER_ROOT)/lib/core.beer $(ROOTFS_STAGE)/share/src/beerlang/
 	mkdir -p $(ROOTFS_STAGE)/share/doc/guide && cp docs/*.md $(ROOTFS_STAGE)/share/doc/ && cp docs/guide/*.md $(ROOTFS_STAGE)/share/doc/guide/
 	cp lib/*.beer $(ROOTFS_STAGE)/lib/beer/
 	for p in $(PACKAGES); do \

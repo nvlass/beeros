@@ -130,8 +130,9 @@ have no file under `/lib`, so the boot loader marks them in
 ### Root filesystem
 
 `make disk` builds `build/disk.img` (ext2, 16 MB) from `rootfs/` plus
-beerlang's pure libraries (`beer.string`, `json`, `test`, `digest`, `crypto`, `tar` into
-`/lib/beer/`; natives that open host files, like `beer.digest/random-bytes`
+beerlang's pure libraries (`beer.string`, `json`, `json.pure`, `test`, `digest`, `crypto`, `tar`,
+`hive`, `bench` into `/lib/beer/`; `beer.core` is compiled into the kernel, and its source
+is copied to `/share/src/beerlang/core.beer` to read, off the load path; natives that open host files, like `beer.digest/random-bytes`
 reading `/dev/urandom`, still fail); `make run-disk` boots with it. Layout: `/etc` (`init.beer`,
 `beeros.edn`), `/lib`, `/bin`, `/share/fonts`, `/var`. After all embedded
 libraries load (and gfx, in graphics builds), `/etc/init.beer` runs

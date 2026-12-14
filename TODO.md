@@ -200,6 +200,16 @@ file system types are pluggable (`register-type!`). Next:
 - Once networking is up: a small network game on `beer.hive` (two
   beeros machines, or QEMU instances, playing `bounce`-style over remote
   actors) — a demo of distribution and a good test of hive on beeros.
+- Port beerlang's `beer.nrepl` (and `beer.http`) onto beeros's
+  `beer.tcp`, for a REPL into beeros from the host. They are written
+  against beerlang's POSIX streams (`accept` gives a stream used with
+  `read-line`, `read-bytes`, `write`, `flush`, `close`); beeros's
+  `beer.tcp` gives a connection with `send!`/`recv!` of bytes. Needs a
+  small buffered line reader/writer over a connection, and a beeros copy
+  of the two files (the submodule stays untouched), or a stream hook from
+  beerlang so core's `read-line`/`write` work on any object. ~500 lines to
+  adapt, mostly mechanical; then a QEMU port forward (`hostfwd`) and a
+  client on the Mac.
 - More Plan 9-ish files: `/srv` entries for actors (post a mailbox),
   `/dev/cons`-style windows, `/proc`-like task listing.
 

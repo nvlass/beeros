@@ -140,6 +140,24 @@ directly. `read-minibuffer` takes a completion function
   per-font table of glyph offsets (one lookup and one blit a
   character).
 
+## Customizing
+
+Everything is beerlang values, so there's nothing to learn beyond
+`swap!` and `defn`. From an addon, `~/init.beer` or a REPL:
+
+| what | how |
+|---|---|
+| keys | `(swap! beermacs.core/global-map assoc "C-z" #'beermacs.core/undo)`; also `ctl-x-map`, `help-map`, a buffer's `:keymap` (dired's is `beermacs.dired/dired-map`) |
+| modes by file name | `(swap! beermacs.core/auto-mode assoc ".fnl" :lisp)`; the mode line's names: `beermacs.core/mode-names` |
+| Lisp indentation | `(swap! beermacs.lisp/body-forms conj "defwidget")`: its body goes 2 in (names starting `def` or `with-` already do) |
+| Lisp colours | `beermacs.lisp/specials` (coloured at a list's head, with the body forms), `beermacs.lisp/constants`; the colours themselves are the theme's `:code-*` keys |
+| addons | `:beermacs {:addons [...]}` in the profile (above) |
+| a command, a rule | redefine the function (`defn` in its namespace, or C-x C-e in its file): calls look it up each time |
+
+The colouring cache notices changed rules and starts again. These
+atoms are `defonce`, so reloading a beermacs namespace keeps your
+changes.
+
 ## Lisp buffers
 
 Files ending `.beer` `.clj` `.cljs` `.cljc` `.edn`, and `*scratch*`, are

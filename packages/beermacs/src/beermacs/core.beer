@@ -77,16 +77,22 @@
 
 (defn pad [x n] (if (>= (count x) n) (subs x 0 n) (str x (apply str (repeat (- n (count x)) " ")))))
 
-(def mode-names {:lisp "Lisp" :text "Text" :dired "Dired" :help "Help"})
+;; Modes: a buffer's :mode, from its file name's ending (auto-mode, like
+;; Emacs's auto-mode-alist); mode-names for the mode line. Atoms, so
+;; addons add theirs: (swap! beermacs.core/auto-mode assoc ".fnl" :lisp)
+(defonce mode-names (atom {:lisp "Lisp" :text "Text" :dired "Dired" :help "Help"}))
 
-(defn mode-for "The mode for a file name: :lisp for .beer .clj .cljs .cljc .edn, else :text." [path]
-  (if (some (fn [x] (s/ends-with? (or path "") x)) [".beer" ".clj" ".cljs" ".cljc" ".edn"]) :lisp :text))
+(defonce auto-mode
+  (atom {".beer" :lisp ".clj" :lisp ".cljs" :lisp ".cljc" :lisp ".edn" :lisp}))
+
+(defn mode-for "The mode for a file name (auto-mode), else :text." [path]
+  (or (some (fn [[ending m]] (when (s/ends-with? (or path "") ending) m)) @auto-mode) :text))
 
 (defn mode-line-text [bf]
   (str "-" (if (:modified? bf) "**" "--") "- " (:name bf)
        "   L" (inc (:row bf)) " C" (:col bf)
        (if (:file bf) (str "   " (:file bf)) "")
-       "   (" (get mode-names (:mode bf) "Text") ")"))
+       "   (" (get @mode-names (:mode bf) "Text") ")"))
 
 (defn mode-line [ed cols]
   (str csi "7m" (pad (mode-line-text (buf ed)) cols) csi "0m"))

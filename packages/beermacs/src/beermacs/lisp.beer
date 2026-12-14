@@ -7,6 +7,11 @@
 ;; faces :comment :string :char :keyword :number :constant :special :def.
 ;; As in Emacs, a ( in column 0 is taken to start a top-level form, so
 ;; nothing scans the file from its start. Results are cached by line.
+;;
+;; The rules are atoms, for addons and ~/init.beer:
+;;   (swap! beermacs.lisp/body-forms conj "defwidget")   ; indent its body by 2
+;;   (swap! beermacs.lisp/specials conj "go")            ; colour it at a list's head
+;; The cache notices a change and starts again.
 
 (ns beermacs.lisp
   (:require [beer.string :as s]))
@@ -19,17 +24,17 @@
 
 ;; Forms whose body is indented 2 under the open paren (the rest line up
 ;; with their first argument); anything def... or with-... too.
-(def body-forms
-  #{"fn" "let" "loop" "when" "when-not" "when-let" "if-let" "when-some" "if-some"
+(defonce body-forms
+  (atom #{"fn" "let" "loop" "when" "when-not" "when-let" "if-let" "when-some" "if-some"
     "binding" "doseq" "dotimes" "for" "ns" "try" "catch" "finally" "do" "case"
     "letfn" "locking" "future" "go" "go-loop" "reify" "proxy" "extend-type"
-    "extend-protocol" "comment" "dosync"})
+    "extend-protocol" "comment" "dosync"}))
 
-(def specials
-  #{"if" "cond" "condp" "and" "or" "not" "recur" "throw" "quote" "var" "new" "set!"
-    "->" "->>" "cond->" "some->" "as->" "require" "in-ns" "spawn"})
+(defonce specials        ; coloured at the head of a list, with the body-forms
+  (atom #{"if" "cond" "condp" "and" "or" "not" "recur" "throw" "quote" "var" "new" "set!"
+    "->" "->>" "cond->" "some->" "as->" "require" "in-ns" "spawn"}))
 
-(def constants #{"nil" "true" "false"})
+(defonce constants (atom #{"nil" "true" "false"}))
 
 (defn base-name "The name after a namespace: s/join -> join." [t]
   (let [i (loop [k (dec (count t))]
@@ -38,10 +43,10 @@
 
 (defn body-form? [head]
   (let [h (base-name head)]
-    (or (contains? body-forms h) (s/starts-with? h "def") (s/starts-with? h "with-"))))
+    (or (contains? @body-forms h) (s/starts-with? h "def") (s/starts-with? h "with-"))))
 
 (defn special? [head]
-  (let [h (base-name head)] (or (body-form? h) (contains? specials h))))
+  (let [h (base-name head)] (or (body-form? h) (contains? @specials h))))
 
 (defn sym-end [l i n]
   (loop [k i] (if (or (>= k n) (contains? delims (int (nth l k)))) k (recur (inc k)))))
@@ -60,7 +65,7 @@
     (cond def? :def
           (= c 58) :keyword
           (or (digit? c) (and (> (count t) 1) (or (= c 45) (= c 43)) (digit? (int (nth t 1))))) :number
-          (contains? constants t) :constant
+          (contains? @constants t) :constant
           (and head? (special? t)) :special
           :else nil)))
 
@@ -95,7 +100,17 @@
               (recur j :code (if f (conj spans [i j f]) spans) brs false
                      (and (= f :special) (s/starts-with? (base-name t) "def"))))))))))
 
-(defonce cache (atom {}))
+(defonce cache (atom {}))            ; [state line] -> scan*
+(defonce cache-rules (atom nil))     ; the rules the cache was made with
+
+(defn fresh!
+  "Empty the cache if the rules changed since it was filled (callers do
+  this once per pass, not per line)."
+  []
+  (let [r [@body-forms @specials @constants]]
+    (when (not= r @cache-rules)
+      (reset! cache {})
+      (reset! cache-rules r))))
 
 (defn scan "scan*, cached by [line state]." [l state]
   (let [k [state l] hit (get @cache k)]
@@ -112,6 +127,7 @@
           :else (recur (dec k)))))
 
 (defn state-at "The state at the start of row r." [lines r]
+  (fresh!)
   (loop [k (form-start lines r) st :code]
     (if (>= k r) st (recur (inc k) (:out (scan (nth lines k) st))))))
 
@@ -130,6 +146,7 @@
   "[stack state]: the brackets still open at the start of row r, as
   [row col code] (innermost last), and the state there."
   [lines r]
+  (fresh!)
   (if (<= r 0)
     [[] :code]
     (loop [k (form-start lines (dec r)) st :code stack []]

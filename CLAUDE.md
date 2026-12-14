@@ -419,7 +419,7 @@ Two-layer architecture, no beerlang submodule changes:
   (`own!`, `owner-at`, `present!`, `fill-owned!`, `cursor!`), colour images
   (`blit-pixels!`: XRGB from a ByteBuffer, colour key) and `blit-surface!` (scaled copy)
 - `lib/gfx.beer` embedded at build time via `xxd -i` → `kernel/gfx_beer_blob.h`, then compiled and run using the same reader→compiler→scheduler pattern as the REPL
-- Higher-level functions in `lib/gfx.beer`: `line!` (Bresenham), `circle!` (midpoint), `rect!` (outlined), `text!` (8×8 bitmap font), `color`, `clear!`
+- Higher-level functions in `lib/gfx.beer`: `line!` (Bresenham), `circle!` (midpoint), `rect!` (outlined), each with an `-on!` variant taking a surface first (`line-on!` ...), `text!` (8×8 bitmap font), `color`, `clear!`
 
 The blob generation rule: `make kernel/gfx_beer_blob.h` (runs automatically as part of `run-gfx`).
 

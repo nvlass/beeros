@@ -23,15 +23,15 @@
 
 ;; ── geometric primitives ─────────────────────────────────────────────────
 
-(defn line!
-  "Draw a line from (x1,y1) to (x2,y2) using Bresenham's algorithm."
-  [x1 y1 x2 y2 c]
+(defn line-on!
+  "A line from (x1,y1) to (x2,y2) on surface s (0: the screen), Bresenham."
+  [s x1 y1 x2 y2 c]
   (let [dx (abs (- x2 x1))
         dy (abs (- y2 y1))
         sx (if (< x1 x2) 1 -1)
         sy (if (< y1 y2) 1 -1)]
     (loop [x x1 y y1 err (- dx dy)]
-      (set-pixel! x y c)
+      (fill-rect-on! s x y 1 1 c)
       (if (and (= x x2) (= y y2))
         nil
         (let [e2 (* 2 err)]
@@ -41,30 +41,39 @@
                     (if (> e2 (- dy)) (- dy) 0)
                     (if (< e2 dx) dx 0))))))))
 
-(defn rect!
-  "Draw an outlined rectangle (1-pixel border)."
-  [x y w h c]
-  (fill-rect! x y w 1 c)               ;; top
-  (fill-rect! x (+ y h -1) w 1 c)     ;; bottom
-  (fill-rect! x y 1 h c)               ;; left
-  (fill-rect! (+ x w -1) y 1 h c))    ;; right
+(defn line!
+  "Draw a line from (x1,y1) to (x2,y2) on the screen."
+  [x1 y1 x2 y2 c]
+  (line-on! 0 x1 y1 x2 y2 c))
 
-(defn circle!
-  "Draw a circle outline using Bresenham's midpoint algorithm."
-  [cx cy r c]
+(defn rect-on!
+  "An outlined rectangle (1-pixel border) on surface s."
+  [s x y w h c]
+  (fill-rect-on! s x y w 1 c)
+  (fill-rect-on! s x (+ y h -1) w 1 c)
+  (fill-rect-on! s x y 1 h c)
+  (fill-rect-on! s (+ x w -1) y 1 h c))
+
+(defn rect!
+  "Draw an outlined rectangle (1-pixel border) on the screen."
+  [x y w h c]
+  (rect-on! 0 x y w h c))
+
+(defn circle-on!
+  "A circle outline on surface s, Bresenham's midpoint algorithm."
+  [s cx cy r c]
   (loop [x 0 y r d (- 1 r)]
     (when (<= x y)
-      (set-pixel! (+ cx x) (+ cy y) c)
-      (set-pixel! (+ cx y) (+ cy x) c)
-      (set-pixel! (- cx x) (+ cy y) c)
-      (set-pixel! (- cx y) (+ cy x) c)
-      (set-pixel! (+ cx x) (- cy y) c)
-      (set-pixel! (+ cx y) (- cy x) c)
-      (set-pixel! (- cx x) (- cy y) c)
-      (set-pixel! (- cx y) (- cy x) c)
+      (doseq [[px py] [[x y] [y x] [(- x) y] [(- y) x] [x (- y)] [y (- x)] [(- x) (- y)] [(- y) (- x)]]]
+        (fill-rect-on! s (+ cx px) (+ cy py) 1 1 c))
       (if (< d 0)
         (recur (+ x 1) y (+ d (* 2 x) 3))
         (recur (+ x 1) (- y 1) (+ d (* 2 (- x y)) 5))))))
+
+(defn circle!
+  "Draw a circle outline on the screen."
+  [cx cy r c]
+  (circle-on! 0 cx cy r c))
 
 ;; ── 8×8 bitmap font ──────────────────────────────────────────────────────
 ;;

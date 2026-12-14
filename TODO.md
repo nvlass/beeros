@@ -17,11 +17,14 @@ each with a part for programmers:
 4. Making it yours — written (2026-12-13). `:keyboard {:layout ...}` is
    read by nothing yet: only the US layout (`beer.input/layout`).
 5. Your first program — written (2026-12-13).
-6. Windows of widgets: beer.ui step by step.
-7. Drawing: canvases, a small game.
-8. Under the hood: a map into the design notes.
+6. Windows of widgets — written (2026-12-13): a todo list, step by step.
+7. Drawing — written (2026-12-13; `beer.gfx/line-on!`, `rect-on!`,
+   `circle-on!` added: the shape helpers drew only on the screen).
+8. Under the hood — written (2026-12-13).
 
-Every example is run in QEMU while writing. Then: trim the "how to
+Every example is run in QEMU while writing. Found on the way: a
+`beer.ui.objects` frame opens with no widget focused (the first Tab
+reaches the first field); a beer.ui window takes `:focus`. Then: trim the "how to
 use" parts out of the design notes; images in the help window
 (`beer.image` reads BMP; the guide's PNGs are for GitHub readers).
 

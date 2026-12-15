@@ -51,11 +51,14 @@
 (defn sym-end [l i n]
   (loop [k i] (if (or (>= k n) (contains? delims (int (nth l k)))) k (recur (inc k)))))
 
-(defn string-end "The index after the closing quote, from i; -1 if the line ends first." [l i n]
+(defn string-to
+  "[j closed?]: from i inside a string, the index after its closing
+  quote, or where it reached lim (at most n) first."
+  [l i lim n]
   (loop [k i]
-    (cond (>= k n) -1
+    (cond (>= k lim) [(min k n) false]
           (= (int (nth l k)) 92) (recur (+ k 2))
-          (= (int (nth l k)) 34) (inc k)
+          (= (int (nth l k)) 34) [(inc k) true]
           :else (recur (inc k)))))
 
 (defn digit? [c] (and (>= c 48) (<= c 57)))
@@ -69,36 +72,156 @@
           (and head? (special? t)) :special
           :else nil)))
 
-(defn scan* [l state]
+;; Long lines. Scanning costs a few microseconds a character, so a line of
+;; thousands would be scanned again on every key. Instead a long line's
+;; scan keeps marks, every mark-every characters, of where the scanner
+;; was and what it had found; the next version of the line (the last one
+;; scanned is kept) resumes from the last mark before the change, and
+;; once past the change, where it meets an old mark in the same state,
+;; takes the old line's results from there on, shifted.
+
+(def mark-every 256)
+(def long-line 512)                  ; lines at least this long keep marks
+
+(defn shift-all "Brackets [col code] with col moved by d, onto acc." [acc xs d]
+  (let [n (count xs)]
+    (loop [i 0 acc acc]
+      (if (< i n)
+        (let [x (nth xs i)] (recur (inc i) (conj acc [(+ (nth x 0) d) (nth x 1)])))
+        acc))))
+
+(defn shift-spans "Spans [from to face] moved by d, onto acc." [acc xs d]
+  (let [n (count xs)]
+    (loop [i 0 acc acc]
+      (if (< i n)
+        (let [x (nth xs i)] (recur (inc i) (conj acc [(+ (nth x 0) d) (+ (nth x 1) d) (nth x 2)])))
+        acc))))
+
+(defn splice
+  "The rest of old result o, from its mark m on, joined to what the new
+  scan found (spans brs marks), columns moved by d. A mark is [col state
+  head? def? spans-before brackets-before marks-up-to-it]."
+  [o m d spans brs marks]
+  (let [[_ _ _ _ ns nb nm] m
+        ds (- (count spans) ns) db (- (count brs) nb) dm (- (count marks) (dec nm))]
+    {:spans (shift-spans spans (subvec (:spans o) ns) d)
+     :brackets (shift-all brs (subvec (:brackets o) nb) d)
+     :marks (into marks (map (fn [[c st h df s b k]] [(+ c d) st h df (+ s ds) (+ b db) (+ k dm)])
+                             (subvec (:marks o) (dec nm))))
+     :out (:out o)}))
+
+(defn first-after "The first of sorted numbers xs above x, or nil." [xs x]
+  (let [k (loop [lo 0 hi (count xs)]
+            (if (>= lo hi) lo
+                (let [m (quot (+ lo hi) 2)] (if (> (nth xs m) x) (recur lo m) (recur (inc m) hi)))))]
+    (when (< k (count xs)) (nth xs k))))
+
+(defn string-lim
+  "Where a string piece from i may stop: the next mark; past the change,
+  the next old mark, so that the old results can be taken over there."
+  [old i next-mark n]
+  (min n (max (inc i) (or (when (and old (>= i (:from old))) (first-after (:cols old) i))
+                          next-mark))))
+
+(defn scan-from
+  "Scan line l from i in state st with what was found before i; with
+  marks (a vector) when the line is long. old, if given, is
+  {:o result :at {pos mark} :from e :d delta}: the old line's result to
+  take over once past e."
+  [l i st spans brs head? def? marks old]
   (let [n (count l)]
-    (loop [i 0 st state spans [] brs [] head? false def? false]
-      (cond
-        (>= i n) {:spans spans :brackets brs :out st}
-        (= st :string)
-        (let [j (string-end l i n)]
-          (if (< j 0)
-            {:spans (conj spans [i n :string]) :brackets brs :out :string}
-            (recur j :code (conj spans [i j :string]) brs false false)))
-        :else
-        (let [c (int (nth l i))]
-          (cond
-            (= c 59) {:spans (conj spans [i n :comment]) :brackets brs :out :code}
-            (= c 34) (let [j (string-end l (inc i) n)]
-                       (if (< j 0)
-                         {:spans (conj spans [i n :string]) :brackets brs :out :string}
-                         (recur j :code (conj spans [i j :string]) brs false false)))
-            (contains? openers c) (recur (inc i) :code spans (conj brs [i c]) (= c 40) false)
-            (contains? closers c) (recur (inc i) :code spans (conj brs [i c]) false false)
-            (or (= c 32) (= c 9) (= c 44)) (recur (inc i) :code spans brs head? def?)
-            (= c 92) (let [j (min n (sym-end l (min n (+ i 2)) n))]
-                       (recur j :code (conj spans [i j :char]) brs false false))
-            (contains? prefixes c) (recur (inc i) :code spans brs false false)
-            :else
-            (let [j (sym-end l i n)
-                  t (subs l i j)
-                  f (token-face t head? def?)]
-              (recur j :code (if f (conj spans [i j f]) spans) brs false
-                     (and (= f :special) (s/starts-with? (base-name t) "def"))))))))))
+    (loop [i i st st spans spans brs brs head? head? def? def? marks marks
+           next-mark (if marks (+ i mark-every) n)]
+      (let [om (when (and old (>= i (:from old))) (get (:at old) (- i (:d old))))]
+        (cond
+          (and om (= [st head? def?] [(nth om 1) (nth om 2) (nth om 3)]))
+          (splice (:o old) om (:d old) spans brs marks)
+          (and marks (>= i next-mark) (< i n))
+          (recur i st spans brs head? def?
+                 (conj marks [i st head? def? (count spans) (count brs) (inc (count marks))])
+                 (+ i mark-every))
+          (>= i n) {:spans spans :brackets brs :out st :marks marks}
+          (= st :string)                ; long strings stop at marks, as several spans
+          (let [[j closed?] (string-to l i (string-lim old i next-mark n) n)]
+            (cond closed? (recur j :code (conj spans [i j :string]) brs false false marks next-mark)
+                  (>= j n) {:spans (conj spans [i n :string]) :brackets brs :out :string :marks marks}
+                  :else (recur j :string (conj spans [i j :string]) brs false false marks next-mark)))
+          :else
+          (let [c (int (nth l i))]
+            (cond
+              (= c 59) {:spans (conj spans [i n :comment]) :brackets brs :out :code :marks marks}
+              (= c 34) (let [[j closed?] (string-to l (inc i) (string-lim old (inc i) next-mark n) n)]
+                         (cond closed? (recur j :code (conj spans [i j :string]) brs false false marks next-mark)
+                               (>= j n) {:spans (conj spans [i n :string]) :brackets brs :out :string :marks marks}
+                               :else (recur j :string (conj spans [i j :string]) brs false false marks next-mark)))
+              (contains? openers c) (recur (inc i) :code spans (conj brs [i c]) (= c 40) false marks next-mark)
+              (contains? closers c) (recur (inc i) :code spans (conj brs [i c]) false false marks next-mark)
+              (or (= c 32) (= c 9) (= c 44)) (recur (inc i) :code spans brs head? def? marks next-mark)
+              (= c 92) (let [j (min n (sym-end l (min n (+ i 2)) n))]
+                         (recur j :code (conj spans [i j :char]) brs false false marks next-mark))
+              (contains? prefixes c) (recur (inc i) :code spans brs false false marks next-mark)
+              :else
+              (let [j (sym-end l i n)
+                    t (subs l i j)
+                    f (token-face t head? def?)]
+                (recur j :code (if f (conj spans [i j f]) spans) brs false
+                       (and (= f :special) (s/starts-with? (base-name t) "def"))
+                       marks next-mark)))))))))
+
+(defn scan* [l state]
+  (scan-from l 0 state [] [] false false (when (>= (count l) long-line) [[0 state false false 0 0 1]]) nil))
+
+(defn common-prefix "How many characters a and b start with in common." [a b]
+  (loop [lo 0 hi (min (count a) (count b))]   ; lo agrees, hi is the most that could
+    (if (>= lo hi)
+      lo
+      (let [m (quot (+ lo hi 1) 2)]
+        (if (= (subs a lo m) (subs b lo m)) (recur m hi) (recur lo (dec m)))))))
+
+(defn common-suffix "How many characters a and b end with in common, at most k." [a b k]
+  (let [na (count a) nb (count b)]
+    (loop [lo 0 hi (min k na nb)]
+      (if (>= lo hi)
+        lo
+        (let [m (quot (+ lo hi 1) 2)]
+          (if (= (subs a (- na m) (- na lo)) (subs b (- nb m) (- nb lo))) (recur m hi) (recur lo (dec m))))))))
+
+(defonce last-long (atom []))        ; [[line state result] ...]: the last long lines scanned
+
+(defn rescan
+  "scan* of long line l in state, from what the scan of a similar old line
+  ol (result o) found."
+  [l state ol o]
+  (let [p (common-prefix l ol)
+        q (common-suffix l ol (- (min (count l) (count ol)) p))
+        ms (:marks o)
+        m (loop [k (dec (count ms))]            ; the last mark at or before p
+            (if (<= (first (nth ms k)) p) (nth ms k) (recur (dec k))))
+        [i st head? def? ns nb nm] m
+        d (- (count l) (count ol))]
+    (scan-from l i st (subvec (:spans o) 0 ns) (subvec (:brackets o) 0 nb) head? def?
+               (subvec ms 0 nm)
+               {:o o :d d :from (- (count l) q)
+                :at (reduce (fn [acc mk] (assoc acc (first mk) mk)) {} (subvec ms nm))
+                :cols (vec (map (fn [mk] (+ (first mk) d)) (subvec ms nm)))})))
+
+(defn likeness "How much of lines a and b is the same: prefix + suffix." [a b]
+  (let [p (common-prefix a b)] (+ p (common-suffix a b (- (min (count a) (count b)) p)))))
+
+(defn scan-long
+  "scan* of a long line, from the most similar of the last few scanned
+  if mostly the same (it is then replaced: usually it is the line being
+  edited)."
+  [l state]
+  (let [ls @last-long
+        best (loop [k 0 bi nil bl (quot (count l) 2)]
+               (if (>= k (count ls)) bi
+                   (let [[ol ost o] (nth ls k) lk (if (= ost state) (likeness l ol) 0)]
+                     (if (> lk bl) (recur (inc k) k lk) (recur (inc k) bi bl)))))
+        r (if best (let [[ol _ o] (nth ls best)] (rescan l state ol o)) (scan* l state))
+        others (if best (into (subvec ls 0 best) (subvec ls (inc best))) ls)]
+    (reset! last-long (vec (take 4 (cons [l state r] others))))
+    r))
 
 (defonce cache (atom {}))            ; [state line] -> scan*
 (defonce cache-rules (atom nil))     ; the rules the cache was made with
@@ -115,7 +238,7 @@
 (defn scan "scan*, cached by [line state]." [l state]
   (let [k [state l] hit (get @cache k)]
     (or hit
-        (let [r (scan* l state)]
+        (let [r (if (>= (count l) long-line) (scan-long l state) (scan* l state))]
           (when (> (count @cache) 4000) (reset! cache {}))
           (swap! cache assoc k r)
           r))))
@@ -186,42 +309,52 @@
 
 ;; ── matching brackets ─────────────────────────────────────────────────────
 
-(defn brackets-from
-  "[row col code] of the brackets from row r on, at most rows rows."
-  [lines r rows]
-  (let [scs (scans lines r rows)]
-    (loop [i 0 acc []]
-      (if (>= i (count scs))
-        acc
-        (recur (inc i) (reduce (fn [a [c code]] (conj a [(+ r i) c code])) acc (:brackets (nth scs i))))))))
+;; Both walk out from the bracket, one row's brackets at a time, and stop
+;; at its partner: a long line's thousands of brackets are only looked at
+;; when the partner is past them.
+
+(defn bracket-at "The index of the bracket at column col in brs, or nil." [brs col]
+  (let [k (loop [lo 0 hi (count brs)]
+            (if (>= lo hi) lo
+                (let [m (quot (+ lo hi) 2)]
+                  (if (< (first (nth brs m)) col) (recur (inc m) hi) (recur lo m)))))]
+    (when (and (< k (count brs)) (= (first (nth brs k)) col)) k)))
 
 (defn match-back
   "The opener matching the closer at (row, col), as [row col], or nil."
   [lines row col]
   (let [start (form-start lines row)
-        bs (vec (filter (fn [[r c _]] (or (< r row) (<= c col)))
-                        (brackets-from lines start (inc (- row start)))))
-        lst (last bs)]
-    (when (and lst (= (first lst) row) (= (second lst) col) (contains? closers (nth lst 2)))
-      (loop [i (dec (count bs)) depth 0]
-        (when (>= i 0)
-          (let [[r c code] (nth bs i)]
-            (if (contains? closers code)
-              (recur (dec i) (inc depth))
-              (if (= depth 1) [r c] (recur (dec i) (dec depth))))))))))
+        scs (scans lines start (inc (- row start)))
+        brs (:brackets (last scs))
+        k (bracket-at brs col)]
+    (when (and k (contains? closers (second (nth brs k))))
+      (loop [r row brs brs i (dec k) depth 1]
+        (cond
+          (>= i 0) (let [[c code] (nth brs i)]
+                     (cond (contains? closers code) (recur r brs (dec i) (inc depth))
+                           (= depth 1) [r c]
+                           :else (recur r brs (dec i) (dec depth))))
+          (> r start) (let [b2 (:brackets (nth scs (- (dec r) start)))]
+                        (recur (dec r) b2 (dec (count b2)) depth))
+          :else nil)))))
 
 (defn match-forward
   "The closer matching the opener at (row, col), as [row col], or nil
   (looking at most 300 rows down)."
   [lines row col]
-  (let [bs (filter (fn [[r c _]] (or (> r row) (>= c col))) (brackets-from lines row 300))]
-    (when (and (first bs) (= (second (first bs)) col) (contains? openers (nth (first bs) 2)))
-      (loop [xs bs depth 0]
-        (when (first xs)
-          (let [[r c code] (first xs)]
-            (if (contains? openers code)
-              (recur (rest xs) (inc depth))
-              (if (= depth 1) [r c] (recur (rest xs) (dec depth))))))))))
+  (let [end (min (dec (count lines)) (+ row 300))
+        sc (scan (nth lines row) (state-at lines row))
+        k (bracket-at (:brackets sc) col)]
+    (when (and k (contains? openers (second (nth (:brackets sc) k))))
+      (loop [r row sc sc i (inc k) depth 1]
+        (let [brs (:brackets sc)]
+          (cond
+            (< i (count brs)) (let [[c code] (nth brs i)]
+                                (cond (contains? openers code) (recur r sc (inc i) (inc depth))
+                                      (= depth 1) [r c]
+                                      :else (recur r sc (inc i) (dec depth))))
+            (< r end) (recur (inc r) (scan (nth lines (inc r)) (:out sc)) 0 depth)
+            :else nil))))))
 
 (defn show-paren
   "The bracket positions to highlight for point (row, col): the closer

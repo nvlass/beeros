@@ -196,6 +196,23 @@ a keystroke. With Lisp colours a keystroke is ~17 ms (36 cached line
 lookups and the bracket match each time); a page down onto lines not
 read yet ~75 ms (colouring 36 new lines ~45 ms).
 
+**Long lines.** Reading costs a few microseconds a character (a bare
+beerlang loop is ~2.6 us an iteration in QEMU), so a 6000-character
+line took ~45-200 ms to read again after every key. Now a line of 512
+characters or more keeps marks every 256 (where the reader was, and
+what it had found); the next version of the line starts from the last
+mark before the change and, once past it, takes the old results over
+(moved by the change in length) where it meets an old mark in the same
+state. Long strings are read in pieces ending at marks so that this
+works inside them too. The last four long lines are kept; one is used
+for a new line that is mostly the same. Matching brackets walk out from
+the bracket and stop at its partner, and drawing finds a window's
+colour spans by halving. Measured keystrokes (with the display) on
+6000-character lines, before and after: end of a long string 83 -> 27
+ms, near its start 86 -> 36 ms; end of a long code line (2400
+brackets) 160 -> 35 ms, near its start 178 -> 79 ms (moving the old
+results along); a short line is ~24 ms.
+
 Not yet: colours on the terminal, M-x,
 reverse search, query-replace, a *Messages* buffer, resizing the window,
 `C-c C-k` (save and reload the namespace), a REPL buffer.

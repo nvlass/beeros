@@ -61,6 +61,16 @@ triple-indirect files (> ~64 MiB with 1 KiB blocks), hard links, a
 write-back cache (every write goes to the device), and a journal-less
 crash story beyond "run e2fsck on the host".
 
+### Updating a disk without losing what's on it
+
+`make disk` rebuilds `build/disk.img` from scratch (the old one kept as
+`.bak`), so new system files (`/lib/beer`, `/pkg`, `/share`) and your own
+(`~`, `/etc` edits) can't both be had without copying by hand. Want a
+`make disk-update` that writes only the system directories into the
+existing image (debugfs `rm` + `write`, as the tests do), leaving `/home`
+and changed `/etc` files alone; or a split: a system image and a home
+image, mounted at `/home`.
+
 ### Games: next steps
 
 Done (2026-10-19): `beer.wm/canvas!` (own surface, scaled `show!`, events
@@ -229,3 +239,8 @@ QEMU `raspi2b` first). A dedicated board — never rascam or rasdev.
 - Undo: redo (undo as an edit, like Emacs), smaller groups of
   self-inserts, `modified?` back to false when undo reaches the saved state.
 - `M-x`, `C-r`, query-replace, Lisp indentation, colours (windows: done in the graphical editor).
+- Long code lines: an edit near the start of a 6000-character line full
+  of brackets still costs ~80 ms, moving thousands of old spans and
+  brackets along. Keeping them per mark, relative to it, would make
+  that a few dozen moves (readers then go through the marks).
+  docs/beermacs.md "Long lines".

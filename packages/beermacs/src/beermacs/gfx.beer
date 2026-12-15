@@ -113,11 +113,20 @@
       (when (and (<= r1 r) (<= r r2) (not= [r1 c1] [r2 c2]))
         [(if (= r r1) c1 0) (if (= r r2) c2 (inc (count (b/line bf r))))]))))
 
-(defn clip-spans "Spans [from to face] in a line's columns, as screen columns." [spans left n]
-  (let [out (reduce (fn [acc sp]
-                      (let [a (max 0 (- (first sp) left)) z (min n (- (second sp) left))]
-                        (if (< a z) (conj acc [a z (nth sp 2)]) acc)))
-                    [] spans)]
+(defn clip-spans
+  "Spans [from to face] (in order) in a line's columns, as screen columns;
+  found by halving, since a long line has thousands."
+  [spans left n]
+  (let [k0 (loop [lo 0 hi (count spans)]          ; the first span ending after left
+             (if (>= lo hi) lo
+                 (let [m (quot (+ lo hi) 2)]
+                   (if (> (second (nth spans m)) left) (recur lo m) (recur (inc m) hi)))))
+        out (loop [k k0 acc []]
+              (let [sp (when (< k (count spans)) (nth spans k))]
+                (if (or (nil? sp) (>= (- (first sp) left) n))
+                  acc
+                  (let [a (max 0 (- (first sp) left)) z (min n (- (second sp) left))]
+                    (recur (inc k) (if (< a z) (conj acc [a z (nth sp 2)]) acc))))))]
     (when (not (empty? out)) out)))
 
 (defn draw-text!
